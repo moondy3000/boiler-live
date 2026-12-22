@@ -1,0 +1,269 @@
+'use strict';
+/* 귀뚜라미보일러 IoT 매니저 계정으로 보일러를 조작하는 비공식 앱.
+   명령 형식 참고: github.com/stkang/ha-component-kiturami, github.com/blazepsyki/Local_nctr200 */
+const API='https://igis.krb.co.kr/api';
+const $=id=>document.getElementById(id),wait=ms=>new Promise(r=>setTimeout(r,ms));
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const P={
+ floor:'<path d="M4 19h16M7 15c-1.5-1.7 1.5-3.3 0-5s1.5-3.3 0-5M12 15c-1.5-1.7 1.5-3.3 0-5s1.5-3.3 0-5M17 15c-1.5-1.7 1.5-3.3 0-5s1.5-3.3 0-5"/>',
+ temp:'<path d="M14 14V5.5a2.5 2.5 0 0 0-5 0V14a4.5 4.5 0 1 0 5 0zM11.5 9v8M17 6h3M17 10h2"/>',
+ drop:'<path d="M12 3.5c3 3.7 5.5 6.5 5.5 10a5.5 5.5 0 0 1-11 0c0-3.5 2.5-6.3 5.5-10z"/>',
+ bath:'<path d="M3 12h18v2a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5zM7 19l-1 2M17 19l1 2M6 12V6a2.5 2.5 0 0 1 5 0"/>',
+ out:'<path d="M13 4H6v16h7M10 12h11M17 8l4 4-4 4"/>',power:'<path d="M12 3v8M6.5 6.5a8 8 0 1 0 11 0"/>',
+ minus:'<path d="M5 12h14"/>',plus:'<path d="M5 12h14M12 5v14"/>',home:'<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>',
+ clock:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/>',
+ gear:'<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/>',
+ right:'<path d="M9 5l7 7-7 7"/>',left:'<path d="M15 5l-7 7 7 7"/>',check:'<path d="M5 12.5l4.5 4.5L19 7.5"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',wait:'<path d="M12 4a8 8 0 1 0 8 8"/>'};
+const ic=(n,s=24)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
+
+const M={
+ heat:{n:'난방',d:'방 온도에 맞춰요',i:'temp',id:'0102',lo:10,hi:45,l:'설정한 방 온도'},
+ floor:{n:'온돌',d:'바닥을 데워요',i:'floor',id:'0104',lo:45,hi:85,l:'바닥으로 보내는 물 온도'},
+ water:{n:'온수',d:'난방 없이 물만',i:'drop',id:'0114',lo:35,hi:60,l:'온수 온도'},
+ bath:{n:'목욕',d:'뜨거운 물 넉넉히',i:'bath',id:'0105'},
+ away:{n:'외출',d:'얼지 않을 만큼만 약하게 돌려요',i:'out',id:'0106'},
+ sched:{n:'시간 예약',id:'0107'},rep:{n:'반복 예약',id:'0108'}
+};
+const BY={'0101':'off'};for(const k in M)BY[M[k].id]=k;
+const hex=n=>n.toString(16).toUpperCase().padStart(2,'0');
+const num=(v,lo,hi)=>{const s=String(v??'');if(!/^[0-9a-f]{1,2}$/i.test(s))return null;const n=parseInt(s,16);return n>=lo&&n<=hi?n:null};
+
+/* ---- 저장: 로그인 정보는 이 휴대폰에만 ---- */
+const KEY='kiturami-live';
+let store={};try{store=JSON.parse(localStorage[KEY]||'{}')}catch(e){}
+const save=()=>{try{localStorage[KEY]=JSON.stringify(store)}catch(e){}};
+
+const S={view:store.id&&store.hash?'home':'login',st:'load',mode:null,code:'',room:null,set:{heat:null,floor:null,water:null},bath:null,
+ slots:null,draft:null,rep:null,rd:{h:3,m:30},rt:'time',sent:'',edit:null,err:'',busy:false,at:0,devs:[],raw:{}};
+let key='',jobs=0,chain=Promise.resolve(),dialT,snackT,undo,loginP;
+const can=()=>store.ok===store.node&&S.st==='ok';
+
+/* ---- 귀뚜라미 서버 ---- */
+class Fail extends Error{constructor(kind,msg){super(msg||kind);this.kind=kind}}
+async function raw(path,body){
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),12000);
+  try{
+    const r=await fetch(API+path,{method:'POST',headers:{'Content-Type':'application/json; charset=UTF-8','AUTH-KEY':key},body:JSON.stringify(body),signal:c.signal,cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});
+    const x=await r.text();let j=null;try{j=x?JSON.parse(x):null}catch(e){}
+    return{status:r.status,j};
+  }catch(e){throw new Fail(navigator.onLine===false?'net':'server')}finally{clearTimeout(t)}
+}
+async function sha(s){return[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))].map(x=>x.toString(16).padStart(2,'0')).join('')}
+async function login(id,hash){
+  const r=await raw('/member/login',{memberId:id,password:hash});
+  if(r.status>=500)throw new Fail('server');
+  if(!r.j||!r.j.authKey)throw new Fail('auth',r.j&&r.j.message);
+  key=r.j.authKey;
+}
+const relogin=()=>loginP||(loginP=login(store.id,store.hash||S.hash).finally(()=>loginP=null));
+async function post(path,body){
+  if(!key)await relogin();
+  let r=await raw(path,body);
+  if(r.status!==200||!r.j){if(r.status>=500)throw new Fail('server');await relogin();r=await raw(path,body)}
+  if(r.status!==200||!r.j)throw new Fail('server');
+  return r.j;
+}
+const info=async id=>S.raw[id]=await post('/device/getDeviceModeInfo',{nodeId:store.node,actionId:id,parentId:store.parent,slaveId:'01'});
+const control=(id,body)=>post('/device/deviceControl',{nodeIds:[store.node],messageId:id,messageBody:body});
+
+async function devices(){
+  const r=await post('/member/getMemberNormalDeviceList',{parentId:'1'});S.devs=Array.isArray(r.memberDeviceList)?r.memberDeviceList:[];
+  if(!S.devs.length)throw new Fail('none');
+  const d=S.devs.find(x=>x.nodeId===store.node)||S.devs[0];store.node=d.nodeId;store.parent=d.parentId;store.name=d.deviceAlias;save();
+}
+const no=v=>!v||['N','n','false','0'].includes(v);
+function take(r){
+  if(!r||typeof r.deviceMode!=='string')throw new Fail('server');
+  S.code=r.deviceMode;S.mode=BY[r.deviceMode]||'other';
+  const room=num(r.currentTemp,0,60),t=num(r.value,M.heat.lo,M.heat.hi);
+  S.room=room;if(t!==null&&!dialT)S.set.heat=t;S.at=Date.now();
+}
+async function extras(){ // 기능별로 마지막에 쓰던 값
+  for(const[id,f]of[['0104',r=>{const v=num(r.value,45,85);if(v&&!dialT)S.set.floor=v}],['0115',r=>{const v=num(r.value,35,60);if(v&&!dialT)S.set.water=v}],['0114',r=>{const v=num(r.value,35,60);if(v&&!dialT&&(S.mode==='water'||!S.set.water))S.set.water=v}],
+    ['0105',r=>{S.bath=num(r.value,35,85)}],['0107',r=>{S.slots=parseSlots(r.value)||S.slots;if(!S.draft&&S.slots)S.draft=[...S.slots]}],['0108',r=>{const h=num(r.value,1,24),m=num(r.option1,10,90);if(h&&m){const first=!S.rep;S.rep={h,m};if(first)S.rd={h,m}}}]])
+    try{f(await info(id))}catch(e){if(e.kind==='auth')throw e}
+}
+const parseSlots=v=>{const s=String(v??'');return/^(0[01]){48}$/.test(s)?s.match(/../g).map(x=>+x):null};
+let refreshing=false;
+async function refresh(all){
+  if(S.view==='login'||jobs||refreshing)return;refreshing=true;
+  try{
+    if(!S.devs.length)await devices();
+    const a=S.raw.alive=await post('/device/isAliveNormal',{nodeId:store.node,parentId:store.parent});
+    const r=await info('0102');if(jobs)return;take(r);
+    S.st=no(a.deviceStat)||no(a.deviceStatus)||no(a.isAlive)?'dead':'ok';
+    if(all){render();await extras()}
+  }catch(e){fail(e)}finally{refreshing=false;render()}
+}
+function fail(e){
+  if(e.kind==='auth'){key='';delete store.hash;save();S.view='login';S.err='다시 로그인해 주세요. 비밀번호가 바뀌었을 수 있어요.';return}
+  S.st=e.kind==='net'||e.kind==='none'?e.kind:'server';
+}
+
+/* ---- 명령: 한 번에 하나씩 보내고, 서버에서 다시 읽어 확인 ---- */
+function send(steps,ok){
+  jobs++;S.sent='wait';render();
+  chain=chain.then(async()=>{
+    let good=false;
+    try{
+      for(let i=0;i<steps.length;i++){if(i)await wait(1000);await control(...steps[i])}
+      for(let i=0;i<5&&!good;i++){await wait(i?1500:700);good=await ok()}
+    }catch(e){fail(e)}
+    // 확인하지 못했으면 실제 값을 다시 읽어 화면을 되돌린다
+    if(!good&&jobs===1&&S.st==='ok'&&S.view!=='login')try{take(await info('0102'));await extras()}catch(e){fail(e)}
+    jobs--;if(!jobs)S.sent=dialT?'wait':good?'ok':'fail';
+    render();
+  });
+  return chain;
+}
+const modeIs=(k,t)=>async()=>{const r=await info('0102');const hit=(BY[r.deviceMode]||'other')===k&&(t===undefined||num(r.value,0,99)===t);if(hit&&jobs===1)take(r);return hit};
+const valueIs=(id,t)=>async()=>num((await info(id)).value,0,99)===t;
+const both=(a,b)=>async()=>await a()&&await b();
+const ON=['0101','010000000001'],body=t=>`00000000${hex(t)}00`;
+function plan(k){ // 기능 k 로 바꾸는 명령과 확인 방법
+  const s=S.set,on=S.mode==='off'?[ON]:[];
+  if(k==='off')return[[['0101','010000000002']],modeIs('off')];
+  if(k==='heat'){const t=s.heat||20;s.heat=t;return[[...on,['0102',`01000000${hex(t)}00`]],modeIs('heat',t)]}
+  if(k==='floor'){const t=s.floor||45;s.floor=t;return[[...on,['0104',body(t)]],modeIs('floor')]}
+  if(k==='water'){const t=s.water||45;s.water=t;return[[...on,['0114',body(t)]],modeIs('water')]}
+  if(k==='bath')return[[...on,['0105',body(S.bath||60)]],modeIs('bath')];
+  if(k==='away')return[[...on,['0106','010200000000']],modeIs('away')];
+  if(k==='rep'){const r=S.rep;return[[...on,['0108',`01000000${hex(r.h)}${hex(r.m)}`]],modeIs('rep')]}
+  if(k==='sched')return[[...on,['0107','01'+S.slots.map(x=>'0'+x).join('')]],modeIs('sched')];
+}
+function change(k,text,noUndo){
+  if(!can())return;clearTimeout(dialT);dialT=0;
+  const old=S.mode,p=plan(k);S.mode=k==='on'?old:k;send(...p);
+  snack(text,noUndo||old==='other'||!old||(old==='rep'&&!S.rep)||(old==='sched'&&!S.slots)?null:()=>{const q=plan(old);S.mode=old;send(...q)});
+}
+function setTemp(v){
+  const k=S.mode,m=M[k];if(!can()||!m||!m.lo)return;v=Math.max(m.lo,Math.min(m.hi,v));if(v===S.set[k])return;
+  S.set[k]=v;S.sent='wait';clearTimeout(dialT);
+  dialT=setTimeout(()=>{dialT=0;const t=S.set[k];
+    if(k==='heat')send([['0102',`01000000${hex(t)}00`]],modeIs('heat',t));
+    else send([[M[k].id,body(t)]],both(modeIs(k),valueIs(M[k].id,t)))},900);
+  home();
+}
+
+/* ---- 화면 ---- */
+const ko=i=>{const h=Math.floor(i/2)%24;return i===48?'밤 12:00':`${h<12?'오전':'오후'} ${h%12||12}:${i%2?'30':'00'}`};
+const ranges=s=>{const o=[];let a=-1;for(let i=0;i<=48;i++){if(s&&s[i]&&a<0)a=i;else if((!s||!s[i])&&a>=0){o.push([a,i]);a=-1}}return o};
+const nowSlot=()=>{const d=new Date();return d.getHours()*2+(d.getMinutes()>=30?1:0)};
+const repTxt=r=>`${r.h}시간 쉬고 ${r.m}분 난방`;
+function snack(t,u){undo=u;clearTimeout(snackT);$('snack').innerHTML=`<div class="snack" role="status"><span>${t}</span>${u?'<button data-a="undo">되돌리기</button>':''}</div>`;snackT=setTimeout(()=>$('snack').innerHTML='',6000)}
+
+function home(){
+  const k=S.mode,m=M[k]||{},t=S.set[k],st=S.st,good=st==='ok',on=k&&k!=='off',locked=!can();
+  // 불꽃: 공식 앱과 같이 온도를 비교해 추정. 알 수 없는 기능에서는 숨김
+  let run=null;if(good){if(k==='heat'&&S.room!==null&&t)run=S.room<t;else if(k==='off')run=false;else if(k==='sched'&&S.slots)run=!!S.slots[nowSlot()]}
+  $('field').className='field '+(!good?'lost':k==='off'?'off':k==='away'?'away':k==='floor'?'floor':k==='water'||k==='bath'?'water':run?'burn':'hold');
+  $('name').textContent=store.name||'우리집';
+  $('conn').innerHTML=st==='load'?'불러오는 중':good?ic('check',16)+'조절기 연결됨':'<span class="bad">연결 안 됨</span>';
+  $('pow').hidden=!good||!on;$('pow').disabled=locked;$('pow').innerHTML=ic('power',20)+'끄기';
+  $('fire').hidden=run===null;$('fire').className='fire'+(run?' lit':'');$('firel').textContent=run?'난방 중':k==='off'?'꺼짐':'멈춤';
+  const dial=good&&m.lo&&t;$('ctl').hidden=!dial;
+  let say='',sub=S.room===null?'':`지금 방 온도 ${S.room}°`,alt='';
+  const sent=S.sent==='wait'?ic('wait',16)+'조절기로 보내는 중':S.sent==='fail'?ic('x',16)+'확인하지 못했어요. 조절기를 봐주세요':S.sent==='ok'?ic('check',16)+'적용됐어요':'';
+  if(st==='load'){say='보일러 상태를 불러오고 있어요';sub='잠시만 기다려 주세요'}
+  else if(!good){
+    const w={net:0,server:1,none:2,dead:2}[st],row=(i,n)=>`<li class="${i<w?'ok':i===w?'bad':''}">${ic(i<w?'check':i===w?'x':'wait')}<span>${n}</span><em>${i<w?'정상':i===w?'안 됨':'확인 못 함'}</em></li>`;
+    say=['휴대폰이 인터넷에 연결되지 않았어요','귀뚜라미 서버가 응답하지 않아요',st==='none'?'계정에 등록된 보일러가 없어요':'집 조절기가 응답하지 않아요'][w];sub='';
+    alt=`<ul class="checks">${row(0,'휴대폰 인터넷')}${row(1,'귀뚜라미 서버')}${row(2,'집 조절기')}</ul><div class="big"><button class="pri" data-a="again">다시 확인하기</button><p class="t15">${['와이파이나 데이터를 켜 주세요.','잠시 뒤 다시 해보세요. 그동안 벽에 있는 조절기로 바꿀 수 있어요.',st==='none'?'귀뚜라미보일러 IoT 매니저 앱에서 보일러를 먼저 등록해 주세요.':'조절기의 전원과 와이파이를 확인하세요. 다시 연결은 귀뚜라미보일러 IoT 매니저 앱에서 할 수 있어요.'][w]}</p></div>`}
+  else if(k==='off'){say='보일러가 꺼져 있어요';alt=`<div class="big"><button class="pri" data-a="on" ${locked?'disabled':''}>${ic('power',22)}보일러 켜기</button><p class="sent">${sent}</p></div>`}
+  else if(k==='heat')say=run?`${t}°까지 데우고 있어요`:t&&S.room>t?`방이 이미 ${t}°보다 따뜻해요`:t?`${t}°로 유지하고 있어요`:'난방을 쓰고 있어요';
+  else if(k==='floor')say='온돌로 바닥을 데워요';
+  else if(k==='water')say='온수만 쓰고 있어요';
+  else if(k==='bath'){say='목욕 기능을 쓰고 있어요';alt=`<p class="t15" style="margin-top:14px">물 온도는 조절기에 정해진 대로 나와요. 끝나면 난방을 눌러 돌아가세요.</p><p class="sent" style="margin-top:10px">${sent}</p>`}
+  else if(k==='away'){say='외출 중이라 난방을 줄였어요';alt=`<div class="big"><button class="pri" data-a="back" ${locked?'disabled':''}>집에 왔어요</button><p class="sent">${sent}</p></div>`}
+  else if(k==='sched'||k==='rep'){say=k==='rep'?'반복 예약을 쓰고 있어요':run?'예약한 난방 시간이에요':'예약에 따라 쉬는 시간이에요';alt=`<p class="sent" style="margin-top:14px">${sent}</p>`}
+  else say='조절기에서 다른 기능을 쓰고 있어요';
+  if(good&&locked)alt+=`<div class="ask"><b>벽에 있는 조절기와 같은가요?</b><p>기능: ${esc(k==='off'?'꺼짐':m.n||'기타 '+S.code)}<br>지금 방 온도: ${S.room===null?'확인 못 함':S.room+'°'}${t?`<br>설정 온도: ${t}°`:''}</p><p>같다고 확인해 주시면 조작할 수 있게 켜 드려요.</p><button class="pri" data-a="same">네, 같아요</button><button class="pri sec" data-a="diff">달라요</button></div>`;
+  if($('say').textContent!==say)$('say').textContent=say;$('sub').textContent=sub;
+  if($('alt')._h!==alt){$('alt').innerHTML=alt;$('alt')._h=alt}
+  if(dial){$('num').innerHTML=t+'<i>°</i>';$('numl').textContent=m.l;const r=$('range');r.min=m.lo;r.max=m.hi;r.value=t;r.disabled=locked;r.setAttribute('aria-valuetext',t+'도');r.style.setProperty('--p',`calc(14px + (100% - 28px) * ${(t-m.lo)/(m.hi-m.lo)})`);
+    $('minus').disabled=locked||t<=m.lo;$('plus').disabled=locked||t>=m.hi;$('lo').textContent=m.lo+'°';$('hi').textContent=m.hi+'°';$('sent').innerHTML=sent}
+  document.querySelectorAll('#modes .mode').forEach(b=>{b.setAttribute('aria-pressed',good&&b.dataset.m===k);b.disabled=locked});
+  const rs=ranges(S.slots);
+  $('next').innerHTML=ic('clock')+`<span><b>${k==='sched'?'시간 예약 사용 중':k==='rep'?'반복 예약 사용 중':'예약'}</b>${k==='rep'&&S.rep?repTxt(S.rep):k==='sched'&&rs.length?rs.map(r=>`${ko(r[0])}~${ko(r[1])}`).slice(0,2).join(', '):'정한 시간에 자동으로 난방해요'}</span>`+ic('right',20);
+}
+const step=(k,v,u,lo,hi,d,n)=>`<div class="step"><button data-a="rs" data-t="${k}" data-n="${-d}" ${v<=lo?'disabled':''} aria-label="${n} 줄이기">${ic('minus')}</button><strong aria-live="polite">${v}${u}</strong><button data-a="rs" data-t="${k}" data-n="${d}" ${v>=hi?'disabled':''} aria-label="${n} 늘리기">${ic('plus')}</button></div>`;
+const hours=a=>`<div class="hours">${a.map((x,i)=>`<span style="left:${i*25}%">${x}</span>`).join('')}</div>`;
+function other(){
+  const o=$('other'),v=S.view,dis=can()&&!jobs?'':'disabled',why=can()?'':`<p class="err">${S.st==='ok'?'홈에서 조절기와 값이 같은지 먼저 확인해 주세요.':'지금은 보일러와 연결되어 있지 않아요.'}</p>`;let h='';
+  if(v==='login'){
+    h=`<form class="page" id="lf"><h2>내 보일러에 연결하기</h2><p class="lead">‘귀뚜라미보일러 IoT 매니저’ 앱에서 쓰는 아이디와 비밀번호를 입력하세요.</p>
+    <div class="form"><label>아이디<input id="lid" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" value="${esc(store.id||'')}"></label><label>비밀번호<input id="lpw" name="password" type="password" autocomplete="current-password"></label></div>
+    <label class="keep"><input type="checkbox" id="lk" checked><span>로그인 유지<small>다음부터 바로 열려요. 가족이 함께 쓰는 휴대폰이면 꺼 주세요.</small></span></label>
+    ${S.err?`<p class="err" role="alert">${esc(S.err)}</p>`:''}<div class="stack"><button class="pri" ${S.busy?'disabled':''}>${S.busy?'연결하는 중':'연결하기'}</button></div>
+    <p class="fine">개인이 만든 비공식 앱이며 귀뚜라미와 관계가 없습니다. 입력한 정보는 귀뚜라미 서버(igis.krb.co.kr)로만 보내고, 이 휴대폰 밖 다른 곳에는 저장하지 않습니다.</p></form>`}
+  if(v==='sched'){
+    const head=`<div class="page"><h2>난방 예약</h2><div class="seg" role="group" aria-label="예약 종류"><button data-a="rt" data-t="time" aria-pressed="${S.rt==='time'}">시간 예약</button><button data-a="rt" data-t="rep" aria-pressed="${S.rt==='rep'}">반복 예약</button></div>`;
+    if(S.rt==='time'){const d=S.draft||Array(48).fill(0),rs=ranges(d),same=S.mode==='sched'&&S.slots&&S.slots.join()===d.join(),n=new Date(),p=(n.getHours()*60+n.getMinutes())/14.4;
+      h=head+`<p class="lead">매일 같은 시간에 난방해요. 요일은 나눌 수 없어요.</p><div class="day"><div style="position:relative"><div class="track">${rs.map(([a,b])=>`<i style="left:${a/.48}%;width:${(b-a)/.48}%"></i>`).join('')}</div><span class="now" style="left:${p}%"></span></div>${hours(['0시','6시','낮 12시','18시','24시'])}</div>
+      <h3>난방하는 시간</h3>${rs.length?`<div class="list">${rs.map(([a,b])=>`<button class="row" data-a="edit" data-s="${a}" data-e="${b}"><span><b>${ko(a)} ~ ${ko(b)}</b></span>${ic('right',20)}</button>`).join('')}</div>`:'<p class="empty">아직 정한 시간이 없어요.</p>'}
+      <div class="stack" style="margin-top:14px"><button class="pri sec" data-a="new">${ic('plus',22)}시간 추가하기</button>${same?'<p class="okmsg">지금 이대로 작동하고 있어요</p>':`<button class="pri" data-a="sgo" ${dis||(rs.length?'':'disabled')}>${S.mode==='sched'?'바꾼 시간으로 적용하기':'시간 예약 시작하기'}</button>`}${S.mode==='sched'?`<button class="pri sec" data-a="stop" ${dis}>예약 끄고 난방으로</button>`:''}</div>${why}</div>`}
+    else{const r=S.rd,same=S.mode==='rep'&&S.rep&&S.rep.h===r.h&&S.rep.m===r.m,c=r.h*60+r.m;let g='';for(let x=r.h*60;x<1440;x+=c)g+=`<i style="left:${x/14.4}%;width:${Math.min(r.m,1440-x)/14.4}%"></i>`;
+      h=head+`<p class="lead">쉬었다가 잠깐 난방하기를 하루 종일 반복해요.</p><div class="sum ${same?'run':''}"><b>${repTxt(r)}</b><p>${same?'지금 이대로 작동하고 있어요.':'시작하면 보통 쉬는 시간이 먼저예요.'}</p></div>
+      <h3>몇 시간 쉴까요?</h3>${step('h',r.h,'시간',1,24,1,'쉬는 시간')}<h3>몇 분 난방할까요?</h3>${step('m',r.m,'분',10,90,5,'난방 시간')}
+      <h3>시작하고 24시간</h3><div class="track">${g}</div>${hours(['시작','6시간','12시간','18시간','24시간'])}
+      <div class="stack">${same?'':`<button class="pri" data-a="rgo" ${dis}>${S.mode==='rep'?'바꾼 대로 적용하기':'반복 예약 시작하기'}</button>`}${S.mode==='rep'?`<button class="pri sec" data-a="stop" ${dis}>예약 끄고 난방으로</button>`:''}</div>${why}</div>`}}
+  if(v==='edit'){const e=S.edit,opt=(from,to,sel)=>{let x='';for(let i=from;i<=to;i++)x+=`<option value="${i}" ${i===sel?'selected':''}>${ko(i)}</option>`;return x};
+    h=`<div class="page"><button class="back" data-a="go" data-v="sched">${ic('left')}예약</button><h2>${e.old?'시간 바꾸기':'시간 추가하기'}</h2><p class="lead">30분 단위로 정할 수 있어요.</p><div class="times" style="margin-top:22px"><label>켜는 시간<select id="es">${opt(0,47,e.s)}</select></label><label>끄는 시간<select id="ee">${opt(1,48,e.e)}</select></label></div>${S.err?`<p class="err" role="alert">${S.err}</p>`:''}
+    <div class="stack"><button class="pri" data-a="esave">저장하기</button>${e.old?'<button class="pri sec bad" data-a="edel">이 시간 지우기</button>':''}</div></div>`}
+  if(v==='set'){
+    h=`<div class="page"><h2>설정</h2><h3>화면</h3><div class="list"><div class="row"><span>큰 글씨로 보기</span><button class="sw" role="switch" aria-checked="${!!store.big}" aria-label="큰 글씨로 보기" data-a="big"></button></div></div>
+    ${S.devs.length>1?`<h3>보일러 고르기</h3><div class="list">${S.devs.map((d,i)=>`<button class="row" data-a="dev" data-n="${i}"><span>${esc(d.deviceAlias||'보일러 '+(i+1))}</span>${d.nodeId===store.node?ic('check',22):''}</button>`).join('')}</div>`:''}
+    <h3>문제가 있을 때</h3><div class="list"><button class="row" data-a="copy"><span>연결 정보 복사하기<small>아이디, 비밀번호, 제품 번호는 빠져요</small></span>${ic('right',20)}</button>${store.ok?`<button class="row" data-a="lock"><span>조작 잠그고 다시 확인하기<small>상태 보기만 할 수 있게 돼요</small></span>${ic('right',20)}</button>`:''}</div>
+    <h3>계정</h3><div class="list"><div class="row"><span>${esc(store.id||'')}<small>귀뚜라미보일러 IoT 매니저 계정</small></span></div><button class="row" data-a="logout"><span class="bad">로그아웃<small>이 휴대폰에 저장한 로그인 정보를 지워요</small></span></button></div>
+    <p class="fine">개인이 만든 비공식 앱입니다. 조작이 안 되면 벽에 있는 조절기나 귀뚜라미보일러 IoT 매니저 앱을 쓰세요.</p></div>`}
+  if(o._h===h)return;
+  const ae=document.activeElement,q=ae&&o.contains(ae)&&ae.dataset.a?Object.entries(ae.dataset).map(([k,x])=>`[data-${k}="${x}"]`).join(''):'',keep=v==='login'&&$('lid')?[$('lid').value,$('lpw').value,$('lk').checked]:null;
+  o.innerHTML=h;o._h=h;if(keep){[$('lid').value,$('lpw').value]=keep;$('lk').checked=keep[2]}if(q)o.querySelector(q)?.focus({preventScroll:true});
+}
+function render(){
+  const h=S.view==='home',t={edit:'sched',set:'set',sched:'sched'}[S.view]||'home';
+  $('home').hidden=!h;$('other').hidden=h;$('tabs').hidden=S.view==='login';$('app').style.setProperty('--k',store.big?1.2:1);
+  if(h)home();else other();
+  $('tabs').innerHTML=[['home','홈','home'],['sched','예약','clock'],['set','설정','gear']].map(([v,n,i])=>`<button data-a="go" data-v="${v}" ${t===v?'aria-current="page"':''}>${ic(i)}${n}</button>`).join('');
+}
+function go(v){$('snack').innerHTML='';S.view=v;S.err='';render();$(v==='home'?'home':'other').scrollTop=0}
+
+const A={
+ go:d=>go(d.v),undo(){const u=undo;$('snack').innerHTML='';u&&u()},
+ again(){S.st='load';render();refresh(true)},
+ on(){if(!can())return;S.mode='heat';send([ON],async()=>{const r=await info('0102');const ok=r.deviceMode!=='0101';if(ok&&jobs===1)take(r);return ok})},
+ back(){change('heat','난방을 켰어요')},stop(){change('heat','예약을 끄고 난방으로 바꿨어요');go('home')},
+ same(){store.ok=store.node;save();render();snack('이제 조작할 수 있어요')},
+ diff(){snack('조작은 잠가 두었어요. 설정에서 ‘연결 정보 복사하기’를 눌러 알려주세요')},
+ lock(){delete store.ok;save();go('home')},
+ rt(d){S.rt=d.t;render()},
+ rs(d){const r=S.rd;r[d.t]+=+d.n;r.h=Math.max(1,Math.min(24,r.h));r.m=Math.max(10,Math.min(90,r.m));render()},
+ rgo(){if(!can())return;const o=S.rep;S.rep={...S.rd};change('rep','반복 예약을 시작했어요',S.mode==='rep')},
+ sgo(){if(!can()||!S.draft||!S.draft.some(Boolean))return;S.slots=[...S.draft];change('sched','시간 예약을 시작했어요',S.mode==='sched')},
+ new(){S.edit={s:12,e:17};go('edit')},edit(d){S.edit={s:+d.s,e:+d.e,old:[+d.s,+d.e]};go('edit')},
+ esave(){const e=S.edit;e.s=+$('es').value;e.e=+$('ee').value;if(e.s===e.e){S.err='켜는 시간과 끄는 시간이 같아요. 하나를 바꿔 주세요.';return render()}
+   const d=S.draft?[...S.draft]:Array(48).fill(0);if(e.old)for(let i=e.old[0];i<e.old[1];i++)d[i]=0;
+   if(e.s<e.e)for(let i=e.s;i<e.e;i++)d[i]=1;else{for(let i=e.s;i<48;i++)d[i]=1;for(let i=0;i<e.e;i++)d[i]=1} // 자정을 넘기는 시간
+   S.draft=d;go('sched');snack('저장했어요. 아래 버튼을 눌러야 보일러에 적용돼요')},
+ edel(){const e=S.edit,d=[...S.draft];for(let i=e.old[0];i<e.old[1];i++)d[i]=0;S.draft=d;go('sched')},
+ big(){store.big=!store.big;save();render()},
+ dev(d){const x=S.devs[+d.n];if(x.nodeId===store.node)return;store.node=x.nodeId;store.parent=x.parentId;store.name=x.deviceAlias;save();Object.assign(S,{st:'load',mode:null,room:null,slots:null,draft:null,rep:null,bath:null,sent:'',set:{heat:null,floor:null,water:null},raw:{}});go('home');refresh(true)},
+ async copy(){const hide=(k,v)=>/node|parent|alias|member|user|name|key|addr|tel|phone|mail|serial|ip|mac|slave/i.test(k)&&typeof v!=='object'?'(가림)':v;
+   const t=JSON.stringify({st:S.st,mode:S.mode,sent:S.sent,at:S.at&&new Date(S.at).toISOString(),raw:S.raw},hide,1);try{await navigator.clipboard.writeText(t);snack('복사했어요. 대화에 붙여넣어 주세요')}catch(e){snack('복사하지 못했어요')}},
+ logout(){const big=store.big;store={big};save();key='';S.hash='';Object.assign(S,{st:'load',mode:null,room:null,devs:[],slots:null,draft:null,rep:null,sent:'',raw:{},set:{heat:null,floor:null,water:null}});go('login')}
+};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b&&!b.disabled)A[b.dataset.a](b.dataset)});
+document.addEventListener('submit',async e=>{e.preventDefault();if(S.busy)return;const id=$('lid').value.trim(),pw=$('lpw').value,keep=$('lk').checked;
+  if(!id||!pw){S.err='아이디와 비밀번호를 모두 입력해 주세요.';return render()}
+  S.busy=true;S.err='';render();
+  try{const h=await sha(pw);await login(id,h);if(store.id!==id)store={big:store.big};store.id=id;S.hash=h;if(keep)store.hash=h;else delete store.hash;save();S.busy=false;S.st='load';S.devs=[];go('home');refresh(true)}
+  catch(x){S.busy=false;S.err=x.kind==='auth'?'아이디나 비밀번호가 맞지 않아요. 귀뚜라미보일러 IoT 매니저에서 쓰는 것과 같은지 확인해 주세요.':x.kind==='net'?'휴대폰이 인터넷에 연결되지 않았어요.':'귀뚜라미 서버가 응답하지 않아요. 잠시 뒤 다시 해주세요.';render()}});
+$('minus').innerHTML=ic('minus',32);$('plus').innerHTML=ic('plus',32);
+$('minus').onclick=()=>setTemp(S.set[S.mode]-1);$('plus').onclick=()=>setTemp(S.set[S.mode]+1);$('range').oninput=e=>setTemp(+e.target.value);
+$('next').onclick=()=>{if(S.mode==='rep')S.rt='rep';go('sched')};$('pow').onclick=()=>change('off','보일러를 껐어요');
+$('modes').innerHTML=['heat','floor','water','bath','away'].map(k=>`<button class="mode ${k==='away'?'wide':''}" data-m="${k}">${ic(M[k].i,28)}<span><b>${M[k].n}</b><small>${M[k].d}</small></span></button>`).join('');
+$('modes').onclick=e=>{const b=e.target.closest('.mode');if(!b||b.disabled||b.dataset.m===S.mode)return;const k=b.dataset.m;change(k,`${M[k].n}${k==='floor'||k==='water'?'로':'으로'} 바꿨어요`);$('home').scrollTo({top:0,behavior:'smooth'})};
+setInterval(()=>{if(!document.hidden&&!dialT)refresh()},20000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});addEventListener('online',()=>refresh());
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+render();refresh(true);
