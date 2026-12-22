@@ -35,7 +35,7 @@ const save=()=>{try{localStorage[KEY]=JSON.stringify(store)}catch(e){}};
 
 const S={view:store.id&&store.hash?'home':'login',st:'load',mode:null,code:'',room:null,set:{heat:null,floor:null,water:null},bath:null,
  slots:null,draft:null,rep:null,rd:{h:3,m:30},rt:'time',sent:'',edit:null,err:'',busy:false,at:0,devs:[],raw:{}};
-let key='',jobs=0,chain=Promise.resolve(),dialT,snackT,undo,loginP;
+let key='',kicked=0,polled=0,jobs=0,chain=Promise.resolve(),dialT,snackT,undo,loginP;
 const can=()=>store.ok===store.node&&S.st==='ok';
 
 /* ---- 귀뚜라미 서버 ---- */
@@ -49,19 +49,25 @@ async function raw(path,body){
   }catch(e){throw new Fail(navigator.onLine===false?'net':'server')}finally{clearTimeout(t)}
 }
 async function sha(s){return[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))].map(x=>x.toString(16).padStart(2,'0')).join('')}
-async function login(id,hash){
+async function login(id,hash,again){
   const r=await raw('/member/login',{memberId:id,password:hash});
-  if(r.status>=500)throw new Fail('server');
+  // 자동 재로그인 중의 빈 응답은 서버의 일시 오류로 본다
+  if(r.status!==200||(again&&!r.j))throw new Fail('server');
   if(!r.j||!r.j.authKey)throw new Fail('auth',r.j&&r.j.message);
   key=r.j.authKey;
 }
-const relogin=()=>loginP||(loginP=login(store.id,store.hash||S.hash).finally(()=>loginP=null));
+const relogin=()=>loginP||(loginP=login(store.id,store.hash||S.hash,true).finally(()=>loginP=null));
 async function post(path,body){
   if(!key)await relogin();
-  let r=await raw(path,body);
-  if(r.status!==200||!r.j){if(r.status>=500)throw new Fail('server');await relogin();r=await raw(path,body)}
-  if(r.status!==200||!r.j)throw new Fail('server');
-  return r.j;
+  // 서버는 아이디 하나에 마지막 로그인만 인정한다. 밀려나면 {"code":"103"} 이 오고 명령은 실행되지 않으므로 다시 로그인해 보낸다
+  for(let i=0;;i++){
+    const used=key,r=await raw(path,body),out=r.j&&['101','103'].includes(String(r.j.code));
+    if(r.status===200&&r.j&&!out)return r.j;
+    if(r.status>=500||i===3)throw new Fail('server');
+    if(out)kicked=Date.now();
+    if(i)await wait(300+Math.random()*900);
+    if(key===used)await relogin();
+  }
 }
 const info=async id=>S.raw[id]=await post('/device/getDeviceModeInfo',{nodeId:store.node,actionId:id,parentId:store.parent,slaveId:'01'});
 const control=(id,body)=>post('/device/deviceControl',{nodeIds:[store.node],messageId:id,messageBody:body});
@@ -96,7 +102,7 @@ async function refresh(all){
   }catch(e){fail(e)}finally{refreshing=false;render()}
 }
 function fail(e){
-  if(e.kind==='auth'){key='';delete store.hash;save();S.view='login';S.err='다시 로그인해 주세요. 비밀번호가 바뀌었을 수 있어요.';return}
+  if(e.kind==='auth'){key='';S.view='login';S.err='다시 로그인해 주세요. 비밀번호가 바뀌었을 수 있어요.';return}
   S.st=e.kind==='net'||e.kind==='none'?e.kind:'server';
 }
 
@@ -263,7 +269,8 @@ $('minus').onclick=()=>setTemp(S.set[S.mode]-1);$('plus').onclick=()=>setTemp(S.
 $('next').onclick=()=>{if(S.mode==='rep')S.rt='rep';go('sched')};$('pow').onclick=()=>change('off','보일러를 껐어요');
 $('modes').innerHTML=['heat','floor','water','bath','away'].map(k=>`<button class="mode ${k==='away'?'wide':''}" data-m="${k}">${ic(M[k].i,28)}<span><b>${M[k].n}</b><small>${M[k].d}</small></span></button>`).join('');
 $('modes').onclick=e=>{const b=e.target.closest('.mode');if(!b||b.disabled||b.dataset.m===S.mode)return;const k=b.dataset.m;change(k,`${M[k].n}${k==='floor'||k==='water'?'로':'으로'} 바꿨어요`);$('home').scrollTo({top:0,behavior:'smooth'})};
-setInterval(()=>{if(!document.hidden&&!dialT)refresh()},20000);
+// 다른 기기와 번갈아 쓰는 중이면 서로 덜 밀어내도록 1분에 한 번만 확인
+setInterval(()=>{if(document.hidden||dialT||(Date.now()-kicked<300000&&Date.now()-polled<58000))return;polled=Date.now();refresh()},20000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});addEventListener('online',()=>refresh());
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 render();refresh(true);
