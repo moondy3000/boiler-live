@@ -151,6 +151,37 @@ function setTemp(v){
   home();
 }
 
+/* ---- 작동 신호 찾기: 읽기만 하며, 조절기 불이 켜졌을 때와 꺼졌을 때의 응답을 비교 ---- */
+const SECRET=/node|parent|alias|member|user|name|key|addr|tel|phone|mobile|mail|serial|ip$|^ip|mac|slave|wifi|ssid|qr|lat|lng|lon/i;
+function flat(o,p,out){
+  if(o&&typeof o==='object'){for(const k in o)flat(o[k],p+'.'+k,out);return out}
+  const k=p.split('.').pop(),v=String(o);
+  if(SECRET.test(k))return out;
+  out[p]=/date|time/i.test(k)||/^(true|false|null|[0-9a-f.]{0,6}|[0-9a-f]{41,})$/i.test(v)?v:'(가림)';return out; // 전화번호, 제품 번호처럼 보이는 값은 저장하지 않음
+}
+async function probe(path,body){
+  for(let i=0;i<2;i++){const used=key,r=await raw(path,body);if(r.j&&['101','103'].includes(String(r.j.code))){if(key===used)await relogin();continue}return r.j||{http:r.status}}
+  return{http:'session'};
+}
+async function sample(on){
+  if(S.busy)return;S.busy=true;S.err='';render();
+  try{
+    const v={},b={nodeId:store.node,parentId:store.parent};take(await info('0102'));flat(S.raw['0102'],'0102',v);
+    for(const id of['0101','0103','0104','0109','010A','0110','01FF'])flat(await probe('/device/getDeviceModeInfo',{...b,actionId:id,slaveId:'01'}),id,v);
+    flat(await probe('/device/getDeviceInfo',{...b,parentId:'1'}),'info',v);flat(await probe('/device/isAliveNormal',b),'alive',v);
+    store.sig=[...(store.sig||[]),{on,t:Date.now(),v}].slice(-12);save();
+  }catch(e){if(e.kind==='auth')fail(e);else S.err='값을 읽지 못했어요. 잠시 뒤 다시 눌러 주세요.'}
+  S.busy=false;render();
+}
+const sigKeys=()=>[...new Set((store.sig||[]).flatMap(s=>Object.keys(s.v)))];
+function sigDiff(){ // 켜짐과 꺼짐이 겹치지 않고, 한쪽은 늘 같은 값인 항목
+  const s=store.sig||[];return sigKeys().filter(k=>{if(/date|time/i.test(k))return false;const a=new Set(s.filter(x=>x.on).map(x=>x.v[k])),b=new Set(s.filter(x=>!x.on).map(x=>x.v[k]));return a.size&&b.size&&(a.size===1||b.size===1)&&![...a].some(x=>b.has(x))});
+}
+function sigText(){
+  const s=store.sig||[],same={},vary={};for(const k of sigKeys()){const a=s.map(x=>x.v[k]??'-');if(new Set(a).size===1)same[k]=a[0];else vary[k]=a.join(' | ')}
+  return JSON.stringify({불:s.map(x=>x.on?'켜짐':'꺼짐').join(' | '),시각:s.map(x=>new Date(x.t).toLocaleTimeString('ko-KR')).join(' | '),갈리는값:sigDiff(),달라진값:vary,같은값:same},null,1);
+}
+
 /* ---- 화면 ---- */
 const ko=i=>{const h=Math.floor(i/2)%24;return i===48?'밤 12:00':`${h<12?'오전':'오후'} ${h%12||12}:${i%2?'30':'00'}`};
 const ranges=s=>{const o=[];let a=-1;for(let i=0;i<=48;i++){if(s&&s[i]&&a<0)a=i;else if((!s||!s[i])&&a>=0){o.push([a,i]);a=-1}}return o};
@@ -166,7 +197,7 @@ function home(){
   $('name').textContent=store.name||'우리집';
   $('conn').innerHTML=st==='load'?'불러오는 중':good?ic('check',16)+'조절기 연결됨':'<span class="bad">연결 안 됨</span>';
   $('pow').hidden=!good||!on;$('pow').disabled=locked;$('pow').innerHTML=ic('power',20)+'끄기';
-  $('fire').hidden=run===null;$('fire').className='fire'+(run?' lit':'');$('firel').textContent=run?'난방 중':k==='off'?'꺼짐':'멈춤';
+  $('fire').hidden=run===null;$('fire').className='fire'+(run?' lit':'');$('firel').textContent=k==='off'?'꺼짐':run?'작동 예상':'멈춤 예상';
   const dial=good&&m.lo&&t;$('ctl').hidden=!dial;
   let say='',sub=S.room===null?'':`지금 방 온도 ${S.room}°`,alt='';
   const sent=S.sent==='wait'?ic('wait',16)+'조절기로 보내는 중':S.sent==='fail'?ic('x',16)+'확인하지 못했어요. 조절기를 봐주세요':S.sent==='ok'?ic('check',16)+'적용됐어요':'';
@@ -216,10 +247,16 @@ function other(){
   if(v==='edit'){const e=S.edit,opt=(from,to,sel)=>{let x='';for(let i=from;i<=to;i++)x+=`<option value="${i}" ${i===sel?'selected':''}>${ko(i)}</option>`;return x};
     h=`<div class="page"><button class="back" data-a="go" data-v="sched">${ic('left')}예약</button><h2>${e.old?'시간 바꾸기':'시간 추가하기'}</h2><p class="lead">30분 단위로 정할 수 있어요.</p><div class="times" style="margin-top:22px"><label>켜는 시간<select id="es">${opt(0,47,e.s)}</select></label><label>끄는 시간<select id="ee">${opt(1,48,e.e)}</select></label></div>${S.err?`<p class="err" role="alert">${S.err}</p>`:''}
     <div class="stack"><button class="pri" data-a="esave">저장하기</button>${e.old?'<button class="pri sec bad" data-a="edel">이 시간 지우기</button>':''}</div></div>`}
+  if(v==='sig'){const s=store.sig||[],a=s.filter(x=>x.on).length,b=s.length-a;
+    h=`<div class="page"><button class="back" data-a="go" data-v="set">${ic('left')}설정</button><h2>작동 신호 찾기</h2><p class="lead">벽에 있는 조절기의 불을 보고, 보이는 대로 눌러 주세요. 값을 읽기만 하고 보일러는 건드리지 않아요.</p>
+    <div class="stack"><button class="pri" data-a="sig" data-n="1" ${S.busy?'disabled':''}>불이 켜져 있어요</button><button class="pri sec" data-a="sig" data-n="0" ${S.busy?'disabled':''}>불이 꺼져 있어요</button></div>
+    <p class="sent" role="status" style="margin-top:12px">${S.busy?ic('wait',16)+'값을 읽는 중':s.length?ic('check',16)+`켜짐 ${a}번, 꺼짐 ${b}번 기록했어요`:''}</p>${S.err?`<p class="err" role="alert">${S.err}</p>`:''}
+    <h3>이렇게 해주세요</h3><p class="t15">조절기 불이 바뀌면 바로 한 번, 5분쯤 뒤 불이 그대로일 때 한 번 더 누르세요. 켜짐과 꺼짐을 각각 2번 이상 기록하면 돼요.</p>
+    <div class="stack"><button class="pri ${a>1&&b>1?'':'sec'}" data-a="sigcopy" ${s.length?'':'disabled'}>기록 복사하기</button>${s.length?'<button class="pri sec" data-a="sigclear">기록 지우기</button>':''}</div><p class="fine">아이디, 이름, 제품 번호는 기록하지 않아요.</p></div>`}
   if(v==='set'){
     h=`<div class="page"><h2>설정</h2><h3>화면</h3><div class="list"><div class="row"><span>큰 글씨로 보기</span><button class="sw" role="switch" aria-checked="${!!store.big}" aria-label="큰 글씨로 보기" data-a="big"></button></div></div>
     ${S.devs.length>1?`<h3>보일러 고르기</h3><div class="list">${S.devs.map((d,i)=>`<button class="row" data-a="dev" data-n="${i}"><span>${esc(d.deviceAlias||'보일러 '+(i+1))}</span>${d.nodeId===store.node?ic('check',22):''}</button>`).join('')}</div>`:''}
-    <h3>문제가 있을 때</h3><div class="list"><button class="row" data-a="copy"><span>연결 정보 복사하기<small>아이디, 비밀번호, 제품 번호는 빠져요</small></span>${ic('right',20)}</button>${store.ok?`<button class="row" data-a="lock"><span>조작 잠그고 다시 확인하기<small>상태 보기만 할 수 있게 돼요</small></span>${ic('right',20)}</button>`:''}</div>
+    <h3>문제가 있을 때</h3><div class="list"><button class="row" data-a="copy"><span>연결 정보 복사하기<small>아이디, 비밀번호, 제품 번호는 빠져요</small></span>${ic('right',20)}</button><button class="row" data-a="go" data-v="sig"><span>작동 신호 찾기<small>조절기 불과 앱의 불꽃을 맞추기 위한 기록</small></span>${ic('right',20)}</button>${store.ok?`<button class="row" data-a="lock"><span>조작 잠그고 다시 확인하기<small>상태 보기만 할 수 있게 돼요</small></span>${ic('right',20)}</button>`:''}</div>
     <h3>계정</h3><div class="list"><div class="row"><span>${esc(store.id||'')}<small>귀뚜라미보일러 IoT 매니저 계정</small></span></div><button class="row" data-a="logout"><span class="bad">로그아웃<small>이 휴대폰에 저장한 로그인 정보를 지워요</small></span></button></div>
     <p class="fine">개인이 만든 비공식 앱입니다. 조작이 안 되면 벽에 있는 조절기나 귀뚜라미보일러 IoT 매니저 앱을 쓰세요.</p></div>`}
   if(o._h===h)return;
@@ -227,7 +264,7 @@ function other(){
   o.innerHTML=h;o._h=h;if(keep){[$('lid').value,$('lpw').value]=keep;$('lk').checked=keep[2]}if(q)o.querySelector(q)?.focus({preventScroll:true});
 }
 function render(){
-  const h=S.view==='home',t={edit:'sched',set:'set',sched:'sched'}[S.view]||'home';
+  const h=S.view==='home',t={edit:'sched',set:'set',sig:'set',sched:'sched'}[S.view]||'home';
   $('home').hidden=!h;$('other').hidden=h;$('tabs').hidden=S.view==='login';$('app').style.setProperty('--k',store.big?1.2:1);
   if(h)home();else other();
   $('tabs').innerHTML=[['home','홈','home'],['sched','예약','clock'],['set','설정','gear']].map(([v,n,i])=>`<button data-a="go" data-v="${v}" ${t===v?'aria-current="page"':''}>${ic(i)}${n}</button>`).join('');
@@ -252,6 +289,8 @@ const A={
    if(e.s<e.e)for(let i=e.s;i<e.e;i++)d[i]=1;else{for(let i=e.s;i<48;i++)d[i]=1;for(let i=0;i<e.e;i++)d[i]=1} // 자정을 넘기는 시간
    S.draft=d;go('sched');snack('저장했어요. 아래 버튼을 눌러야 보일러에 적용돼요')},
  edel(){const e=S.edit,d=[...S.draft];for(let i=e.old[0];i<e.old[1];i++)d[i]=0;S.draft=d;go('sched')},
+ sig(d){sample(d.n==='1')},sigclear(){delete store.sig;save();render()},
+ async sigcopy(){try{await navigator.clipboard.writeText(sigText());snack('복사했어요. 대화에 붙여넣어 주세요')}catch(e){snack('복사하지 못했어요')}},
  big(){store.big=!store.big;save();render()},
  dev(d){const x=S.devs[+d.n];if(x.nodeId===store.node)return;store.node=x.nodeId;store.parent=x.parentId;store.name=x.deviceAlias;save();Object.assign(S,{st:'load',mode:null,room:null,slots:null,draft:null,rep:null,bath:null,sent:'',set:{heat:null,floor:null,water:null},raw:{}});go('home');refresh(true)},
  async copy(){const hide=(k,v)=>/node|parent|alias|member|user|name|key|addr|tel|phone|mail|serial|ip|mac|slave/i.test(k)&&typeof v!=='object'?'(가림)':v;
