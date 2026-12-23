@@ -13,7 +13,13 @@ const P={
  minus:'<path d="M5 12h14"/>',plus:'<path d="M5 12h14M12 5v14"/>',home:'<path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/>',
  clock:'<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/>',
  gear:'<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/>',
- right:'<path d="M9 5l7 7-7 7"/>',left:'<path d="M15 5l-7 7 7 7"/>',check:'<path d="M5 12.5l4.5 4.5L19 7.5"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',wait:'<path d="M12 4a8 8 0 1 0 8 8"/>'};
+ right:'<path d="M9 5l7 7-7 7"/>',left:'<path d="M15 5l-7 7 7 7"/>',check:'<path d="M5 12.5l4.5 4.5L19 7.5"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',wait:'<path d="M12 4a8 8 0 1 0 8 8"/>',
+ pin:'<path d="M12 21c4-4.6 6.5-7.8 6.5-11a6.5 6.5 0 0 0-13 0c0 3.2 2.5 6.4 6.5 11z"/><circle cx="12" cy="10" r="2.3"/>',
+ sun:'<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/>',moon:'<path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/>',
+ part:'<path d="M8 6.5V5M4.2 8.2L3 7M3.5 12H2M11.8 8.2L13 7M5.2 13.5a3.5 3.5 0 1 1 6-3.4"/><path d="M9 20h8.5a3.5 3.5 0 0 0 .4-7A5 5 0 0 0 8.4 14 3 3 0 0 0 9 20z"/>',
+ cloud:'<path d="M7 18.5h10a4 4 0 0 0 .5-8A6 6 0 0 0 6.2 11.5 3.5 3.5 0 0 0 7 18.5z"/>',fog:'<path d="M7 13h10a3.6 3.6 0 0 0 .4-7.2A5.5 5.5 0 0 0 7 6.8 3.1 3.1 0 0 0 7 13zM5 16.5h14M7 20h10"/>',
+ rain:'<path d="M7 14h10a3.6 3.6 0 0 0 .4-7.2A5.5 5.5 0 0 0 7 7.8 3.1 3.1 0 0 0 7 14zM8.5 17.5l-1 3M12.5 17.5l-1 3M16.5 17.5l-1 3"/>',snow:'<path d="M7 14h10a3.6 3.6 0 0 0 .4-7.2A5.5 5.5 0 0 0 7 7.8 3.1 3.1 0 0 0 7 14zM8 18h.01M12 18h.01M16 18h.01M10 21h.01M14 21h.01" stroke-width="2.2"/>',
+ storm:'<path d="M7 14h10a3.6 3.6 0 0 0 .4-7.2A5.5 5.5 0 0 0 7 7.8 3.1 3.1 0 0 0 7 14zM12.5 14l-2.5 4h3.5L11.5 21.5"/>'};
 const ic=(n,s=24)=>`<svg width="${s}" height="${s}" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>`;
 
 const M={
@@ -31,6 +37,7 @@ const num=(v,lo,hi)=>{const s=String(v??'');if(!/^[0-9a-f]{1,2}$/i.test(s))retur
 /* ---- 저장: 로그인 정보는 이 휴대폰에만 ---- */
 const KEY='kiturami-live';
 let store={};try{store=JSON.parse(localStorage[KEY]||'{}')}catch(e){}
+const mine=()=>({big:store.big,wx:store.wx,wxd:store.wxd}); // 계정과 상관없는 설정
 const save=()=>{try{localStorage[KEY]=JSON.stringify(store)}catch(e){}};
 
 const S={view:store.id&&store.hash?'home':'login',st:'load',mode:null,code:'',room:null,set:{heat:null,floor:null,water:null},bath:null,
@@ -182,6 +189,70 @@ function sigText(){
   return JSON.stringify({불:s.map(x=>x.on?'켜짐':'꺼짐').join(' | '),시각:s.map(x=>new Date(x.t).toLocaleTimeString('ko-KR')).join(' | '),갈리는값:sigDiff(),달라진값:vary,같은값:same},null,1);
 }
 
+/* ---- 날씨: Open-Meteo 에 고른 시·군의 좌표만 보낸다. 보일러 연결과 따로 움직임 ---- */
+const REG={
+ 서울:'서울 37.57 126.98',
+ 부산:'부산 35.18 129.07,기장군 35.24 129.22',
+ 대구:'대구 35.87 128.60,군위군 36.24 128.57,달성군 35.77 128.43',
+ 인천:'인천 37.46 126.71,강화군 37.75 126.49,백령도 37.97 124.72',
+ 광주:'광주 35.15 126.92',
+ 대전:'대전 36.35 127.38',
+ 울산:'울산 35.54 129.31,울주군 35.52 129.24',
+ 세종:'세종 36.48 127.29',
+ 경기:'가평군 37.83 127.51,고양시 37.66 126.83,과천시 37.43 126.99,광명시 37.48 126.86,광주시 37.43 127.26,구리시 37.59 127.13,군포시 37.36 126.94,김포시 37.62 126.72,남양주시 37.64 127.23,동두천시 37.90 127.06,부천시 37.50 126.77,성남시 37.42 127.13,수원시 37.26 127.03,시흥시 37.38 126.80,안산시 37.32 126.83,안성시 37.01 127.28,안양시 37.39 126.96,양주시 37.79 127.05,양평군 37.49 127.49,여주시 37.30 127.64,연천군 38.10 127.08,오산시 37.15 127.08,용인시 37.24 127.18,의왕시 37.34 126.97,의정부시 37.74 127.03,이천시 37.27 127.44,파주시 37.76 126.78,평택시 36.99 127.11,포천시 37.89 127.20,하남시 37.53 127.21,화성시 37.20 126.83',
+ 강원:'강릉시 37.75 128.88,고성군 38.38 128.47,동해시 37.52 129.11,삼척시 37.45 129.17,속초시 38.21 128.59,양구군 38.11 127.99,양양군 38.08 128.62,영월군 37.18 128.46,원주시 37.34 127.92,인제군 38.07 128.17,정선군 37.38 128.66,철원군 38.15 127.31,춘천시 37.88 127.73,태백시 37.16 128.99,평창군 37.37 128.39,홍천군 37.70 127.89,화천군 38.11 127.71,횡성군 37.49 127.99',
+ 충북:'괴산군 36.82 127.79,단양군 36.98 128.37,보은군 36.49 127.73,영동군 36.18 127.78,옥천군 36.31 127.57,음성군 36.94 127.69,제천시 37.13 128.19,증평군 36.79 127.58,진천군 36.86 127.44,청주시 36.64 127.49,충주시 36.99 127.93',
+ 충남:'계룡시 36.27 127.25,공주시 36.45 127.12,금산군 36.11 127.49,논산시 36.19 127.10,당진시 36.89 126.65,보령시 36.33 126.61,부여군 36.28 126.91,서산시 36.78 126.45,서천군 36.08 126.70,아산시 36.79 127.00,예산군 36.68 126.85,천안시 36.82 127.11,청양군 36.46 126.80,태안군 36.75 126.30,홍성군 36.60 126.66',
+ 전북:'고창군 35.44 126.70,군산시 35.97 126.74,김제시 35.80 126.88,남원시 35.42 127.39,무주군 36.01 127.66,부안군 35.73 126.73,순창군 35.37 127.14,완주군 35.90 127.16,익산시 35.95 126.96,임실군 35.62 127.29,장수군 35.65 127.52,전주시 35.82 127.15,정읍시 35.57 126.86,진안군 35.79 127.42',
+ 전남:'강진군 34.64 126.77,고흥군 34.60 127.28,곡성군 35.28 127.29,광양시 34.94 127.70,구례군 35.20 127.46,나주시 35.02 126.71,담양군 35.32 126.99,목포시 34.81 126.39,무안군 34.99 126.48,보성군 34.77 127.08,순천시 34.95 127.49,신안군 34.83 126.35,여수시 34.76 127.66,영광군 35.28 126.51,영암군 34.80 126.70,완도군 34.31 126.76,장성군 35.30 126.78,장흥군 34.68 126.91,진도군 34.49 126.26,함평군 35.07 126.52,해남군 34.57 126.60,화순군 35.06 126.99',
+ 경북:'경산시 35.83 128.74,경주시 35.86 129.22,고령군 35.73 128.26,구미시 36.12 128.34,김천시 36.14 128.11,문경시 36.59 128.19,봉화군 36.89 128.73,상주시 36.41 128.16,성주군 35.92 128.28,안동시 36.57 128.73,영덕군 36.42 129.37,영양군 36.67 129.11,영주시 36.81 128.62,영천시 35.97 128.94,예천군 36.65 128.44,울릉군 37.48 130.91,울진군 36.99 129.40,의성군 36.35 128.70,청도군 35.65 128.73,청송군 36.44 129.06,칠곡군 36.00 128.40,포항시 36.02 129.34',
+ 경남:'거제시 34.88 128.62,거창군 35.69 127.91,고성군 34.97 128.32,김해시 35.23 128.89,남해군 34.84 127.89,밀양시 35.50 128.75,사천시 35.00 128.06,산청군 35.42 127.87,양산시 35.33 129.04,의령군 35.32 128.26,진주시 35.18 128.11,창녕군 35.54 128.49,창원시 35.23 128.68,통영시 34.85 128.43,하동군 35.07 127.75,함안군 35.27 128.41,함양군 35.52 127.73,합천군 35.57 128.17',
+ 제주:'서귀포시 33.25 126.56,제주시 33.50 126.53'
+};
+const places=p=>REG[p].split(',').map(x=>{const[n,la,lo]=x.split(' ');return{n,la,lo}});
+const place=()=>{const[p,n]=(store.wx||'').split('|');return REG[p]?places(p).find(x=>x.n===n):null};
+let wxSeq=0,wxTry=0,wxBad=false;
+async function weather(force){
+  const p=place(),k=store.wx,w=store.wxd;if(!p||S.view==='login')return;
+  if(!force&&((w&&w.k===k&&Date.now()-w.t<1800000&&Date.now()>=w.t)||Date.now()-wxTry<60000))return;
+  wxTry=Date.now();const q=++wxSeq,c=new AbortController(),t=setTimeout(()=>c.abort(),12000);
+  try{
+    const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${p.la}&longitude=${p.lo}&current=temperature_2m,apparent_temperature,weather_code,is_day&hourly=temperature_2m,weather_code,is_day,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FSeoul&forecast_days=7`,{signal:c.signal,cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});
+    const j=await r.json();if(!r.ok||typeof j.current?.temperature_2m!=='number'||!j.daily?.time?.length||!j.hourly?.time?.length)throw 0;
+    if(q!==wxSeq)return;store.wxd={k,t:Date.now(),d:{c:j.current,h:j.hourly,y:j.daily}};wxBad=false;save();
+  }catch(e){if(q!==wxSeq)return;wxBad=true}finally{clearTimeout(t)}
+  render();
+}
+const wxData=()=>{const w=store.wxd;return w&&w.k===store.wx&&Date.now()-w.t<10800000?w:null}; // 3시간 지난 날씨는 보여주지 않음
+const deg=v=>typeof v==='number'?(Math.round(v)||0)+'°':'-';
+const sky=(c,day=1)=>c===0?['맑음',day?'sun':'moon']:c===1?['대체로 맑음',day?'sun':'moon']:c===2?['구름 조금',day?'part':'cloud']:c===3?['흐림','cloud']:c===45||c===48?['안개','fog']:c>=51&&c<=55?['이슬비','rain']:c===56||c===57||c===66||c===67?['어는 비','rain']:c>=61&&c<=65?['비','rain']:c>=71&&c<=77?['눈','snow']:c>=80&&c<=82?['소나기','rain']:c===85||c===86?['소낙눈','snow']:c>=95?['천둥번개','storm']:['알 수 없음','cloud'];
+const seoul=()=>new Date(Date.now()+32400000).toISOString(); // 한국 시각
+const clock=t=>new Date(t).toLocaleTimeString('ko-KR',{hour:'numeric',minute:'2-digit'});
+function wxDays(d){const a=d.y.time.map((t,i)=>({t,c:d.y.weather_code[i],hi:d.y.temperature_2m_max[i],lo:d.y.temperature_2m_min[i],r:d.y.precipitation_probability_max[i]})).filter(x=>x.t>=seoul().slice(0,10));
+  return a.map((x,i)=>({...x,n:['오늘','내일','모레'][i]||'일월화수목금토'[new Date(x.t+'T00:00Z').getUTCDay()]+'요일'}))}
+function wxStrip(){
+  const p=place(),w=wxData();let h;
+  if(!p)h=`<button class="wx" data-a="region">${ic('pin',28)}<span class="wn"><b>날씨 지역 정하기</b><small>지역을 고르면 여기에 예보가 보여요</small></span>${ic('right',20)}</button>`;
+  else if(!w)h=`<button class="wx" data-a="${wxBad?'wxagain':'region'}">${ic(wxBad?'x':'wait',28)}<span class="wn"><b>${p.n}</b><small>${wxBad?'날씨를 불러오지 못했어요. 눌러서 다시 해보기':'날씨를 불러오는 중'}</small></span></button>`;
+  else{const c=w.d.c,s=sky(c.weather_code,c.is_day);
+    h=`<button class="wx" data-a="go" data-v="wx" aria-label="${p.n} 지금 ${deg(c.temperature_2m)} ${s[0]}, 자세한 예보 보기"><span class="wl">${ic(s[1],34)}<span class="wn"><small>${p.n}</small><b class="wt">${deg(c.temperature_2m)}</b><small>${Date.now()-w.t>3600000?clock(w.t)+' 기준':s[0]}</small></span></span><span class="wd">${wxDays(w.d).slice(0,3).map(x=>`<span>${x.n}${ic(sky(x.c)[1],22)}<b>${deg(x.lo)}<i>/</i>${deg(x.hi)}</b></span>`).join('')}</span></button>`}
+  const o=$('wx');if(o._h!==h){o.innerHTML=h;o._h=h}
+}
+function wxPage(){
+  const p=place(),w=wxData(),back=`<button class="back" data-a="go" data-v="home">${ic('left')}홈</button>`;
+  if(!p||!w)return`<div class="page">${back}<h2>날씨</h2><p class="empty" style="margin-top:22px">${wxBad?'날씨를 불러오지 못했어요.':'날씨를 불러오는 중이에요.'}</p><div class="stack"><button class="pri" data-a="wxagain">다시 불러오기</button><button class="pri sec" data-a="region">지역 바꾸기</button></div></div>`;
+  const c=w.d.c,s=sky(c.weather_code,c.is_day),H=w.d.h,i0=Math.max(0,H.time.findIndex(t=>t>=seoul().slice(0,13)+':00')),hr=H.time.slice(i0,i0+24).map((t,k)=>{const i=i0+k,x=+t.slice(11,13);return`<li><span>${k?(x===0?'자정':(x<12?'오전 ':'오후 ')+(x%12||12)+'시'):'지금'}</span>${ic(sky(H.weather_code[i],H.is_day[i])[1],26)}<b>${deg(H.temperature_2m[i])}</b><small>${H.precipitation_probability[i]>=30?H.precipitation_probability[i]+'%':''}</small></li>`}).join('');
+  return`<div class="page">${back}<h2>${p.n} 날씨</h2><div class="sum wnow">${ic(s[1],56)}<div><b>${deg(c.temperature_2m)} ${s[0]}</b><p>몸으로 느끼는 온도 ${deg(c.apparent_temperature)}</p></div></div>
+  <h3>앞으로 24시간</h3><ul class="wh" tabindex="0" aria-label="시간별 날씨">${hr}</ul><h3>이번 주</h3><div class="list">${wxDays(w.d).map(x=>{const k=sky(x.c);return`<div class="row wy">${ic(k[1],26)}<span>${x.n}<small>${k[0]}${x.r>=30?`, 비나 눈 올 확률 ${x.r}%`:''}</small></span><b>${deg(x.lo)} / ${deg(x.hi)}</b></div>`}).join('')}</div>
+  <div class="stack"><button class="pri sec" data-a="region">${ic('pin',22)}지역 바꾸기</button></div><p class="fine">${clock(w.t)}에 받은 예보예요. 낮은 온도 / 높은 온도 순서예요.<br>날씨 정보: <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a></p></div>`;
+}
+function regionPage(){
+  const r=S.rg,o=(a,s)=>a.map(x=>`<option ${x===s?'selected':''}>${x}</option>`).join('');
+  return`<div class="page"><button class="back" data-a="go" data-v="${r.back}">${ic('left')}${{set:'설정',wx:'날씨'}[r.back]||'홈'}</button><h2>날씨 지역 정하기</h2><p class="lead">집이 있는 시·군을 고르세요. 이 휴대폰에만 저장돼요.</p>
+  <div class="times pick" style="margin-top:22px"><label>시·도<select id="rp">${o(Object.keys(REG),r.p)}</select></label><label>시·군<select id="rn">${o(places(r.p).map(x=>x.n),r.n)}</select></label></div>
+  <div class="stack"><button class="pri" data-a="rsave">${r.n} 날씨 보기</button></div><p class="fine">날씨를 받으려고 고른 시·군의 위치만 Open-Meteo에 보내요. 아이디나 보일러 정보는 보내지 않아요.</p></div>`;
+}
+
 /* ---- 화면 ---- */
 const ko=i=>{const h=Math.floor(i/2)%24;return i===48?'밤 12:00':`${h<12?'오전':'오후'} ${h%12||12}:${i%2?'30':'00'}`};
 const ranges=s=>{const o=[];let a=-1;for(let i=0;i<=48;i++){if(s&&s[i]&&a<0)a=i;else if((!s||!s[i])&&a>=0){o.push([a,i]);a=-1}}return o};
@@ -190,6 +261,7 @@ const repTxt=r=>`${r.h}시간 쉬고 ${r.m}분 난방`;
 function snack(t,u){undo=u;clearTimeout(snackT);$('snack').innerHTML=`<div class="snack" role="status"><span>${t}</span>${u?'<button data-a="undo">되돌리기</button>':''}</div>`;snackT=setTimeout(()=>$('snack').innerHTML='',6000)}
 
 function home(){
+  wxStrip();
   const k=S.mode,m=M[k]||{},t=S.set[k],st=S.st,good=st==='ok',on=k&&k!=='off',locked=!can();
   // 불꽃: 공식 앱과 같이 온도를 비교해 추정. 알 수 없는 기능에서는 숨김
   let run=null;if(good){if(k==='heat'&&S.room!==null&&t)run=S.room<t;else if(k==='off')run=false;else if(k==='sched'&&S.slots)run=!!S.slots[nowSlot()]}
@@ -253,8 +325,10 @@ function other(){
     <p class="sent" role="status" style="margin-top:12px">${S.busy?ic('wait',16)+'값을 읽는 중':s.length?ic('check',16)+`켜짐 ${a}번, 꺼짐 ${b}번 기록했어요`:''}</p>${S.err?`<p class="err" role="alert">${S.err}</p>`:''}
     <h3>이렇게 해주세요</h3><p class="t15">조절기 불이 바뀌면 바로 한 번, 5분쯤 뒤 불이 그대로일 때 한 번 더 누르세요. 켜짐과 꺼짐을 각각 2번 이상 기록하면 돼요.</p>
     <div class="stack"><button class="pri ${a>1&&b>1?'':'sec'}" data-a="sigcopy" ${s.length?'':'disabled'}>기록 복사하기</button>${s.length?'<button class="pri sec" data-a="sigclear">기록 지우기</button>':''}</div><p class="fine">아이디, 이름, 제품 번호는 기록하지 않아요.</p></div>`}
+  if(v==='wx')h=wxPage();
+  if(v==='region')h=regionPage();
   if(v==='set'){
-    h=`<div class="page"><h2>설정</h2><h3>화면</h3><div class="list"><div class="row"><span>큰 글씨로 보기</span><button class="sw" role="switch" aria-checked="${!!store.big}" aria-label="큰 글씨로 보기" data-a="big"></button></div></div>
+    h=`<div class="page"><h2>설정</h2><h3>화면</h3><div class="list"><div class="row"><span>큰 글씨로 보기</span><button class="sw" role="switch" aria-checked="${!!store.big}" aria-label="큰 글씨로 보기" data-a="big"></button></div><button class="row" data-a="region"><span>날씨 지역<small>${place()?store.wx.replace('|',' ').replace(/^(\S+) \1$/,'$1'):'아직 정하지 않았어요'}</small></span>${ic('right',20)}</button></div>
     ${S.devs.length>1?`<h3>보일러 고르기</h3><div class="list">${S.devs.map((d,i)=>`<button class="row" data-a="dev" data-n="${i}"><span>${esc(d.deviceAlias||'보일러 '+(i+1))}</span>${d.nodeId===store.node?ic('check',22):''}</button>`).join('')}</div>`:''}
     <h3>문제가 있을 때</h3><div class="list"><button class="row" data-a="copy"><span>연결 정보 복사하기<small>아이디, 비밀번호, 제품 번호는 빠져요</small></span>${ic('right',20)}</button><button class="row" data-a="go" data-v="sig"><span>작동 신호 찾기<small>조절기 불과 앱의 불꽃을 맞추기 위한 기록</small></span>${ic('right',20)}</button>${store.ok?`<button class="row" data-a="lock"><span>조작 잠그고 다시 확인하기<small>상태 보기만 할 수 있게 돼요</small></span>${ic('right',20)}</button>`:''}</div>
     <h3>계정</h3><div class="list"><div class="row"><span>${esc(store.id||'')}<small>귀뚜라미보일러 IoT 매니저 계정</small></span></div><button class="row" data-a="logout"><span class="bad">로그아웃<small>이 휴대폰에 저장한 로그인 정보를 지워요</small></span></button></div>
@@ -264,8 +338,8 @@ function other(){
   o.innerHTML=h;o._h=h;if(keep){[$('lid').value,$('lpw').value]=keep;$('lk').checked=keep[2]}if(q)o.querySelector(q)?.focus({preventScroll:true});
 }
 function render(){
-  const h=S.view==='home',t={edit:'sched',set:'set',sig:'set',sched:'sched'}[S.view]||'home';
-  $('home').hidden=!h;$('other').hidden=h;$('tabs').hidden=S.view==='login';$('app').style.setProperty('--k',store.big?1.2:1);
+  const h=S.view==='home',t={edit:'sched',set:'set',sig:'set',sched:'sched',region:S.rg&&S.rg.back==='set'?'set':'home'}[S.view]||'home';
+  $('home').hidden=!h;$('other').hidden=h;$('tabs').hidden=S.view==='login';$('app').style.setProperty('--k',store.big?1.2:1);$('app').classList.toggle('xl',!!store.big);
   if(h)home();else other();
   $('tabs').innerHTML=[['home','홈','home'],['sched','예약','clock'],['set','설정','gear']].map(([v,n,i])=>`<button data-a="go" data-v="${v}" ${t===v?'aria-current="page"':''}>${ic(i)}${n}</button>`).join('');
 }
@@ -291,25 +365,29 @@ const A={
  edel(){const e=S.edit,d=[...S.draft];for(let i=e.old[0];i<e.old[1];i++)d[i]=0;S.draft=d;go('sched')},
  sig(d){sample(d.n==='1')},sigclear(){delete store.sig;save();render()},
  async sigcopy(){try{await navigator.clipboard.writeText(sigText());snack('복사했어요. 대화에 붙여넣어 주세요')}catch(e){snack('복사하지 못했어요')}},
+ region(){const[p,n]=place()?store.wx.split('|'):['강원',places('강원')[0].n];S.rg={p,n,back:S.view};go('region')},
+ rsave(){const r=S.rg;store.wx=r.p+'|'+r.n;save();wxBad=false;weather(true);go('home')},
+ wxagain(){wxBad=false;render();weather(true)},
  big(){store.big=!store.big;save();render()},
  dev(d){const x=S.devs[+d.n];if(x.nodeId===store.node)return;store.node=x.nodeId;store.parent=x.parentId;store.name=x.deviceAlias;save();Object.assign(S,{st:'load',mode:null,room:null,slots:null,draft:null,rep:null,bath:null,sent:'',set:{heat:null,floor:null,water:null},raw:{}});go('home');refresh(true)},
  async copy(){const hide=(k,v)=>/node|parent|alias|member|user|name|key|addr|tel|phone|mail|serial|ip|mac|slave/i.test(k)&&typeof v!=='object'?'(가림)':v;
    const t=JSON.stringify({st:S.st,mode:S.mode,sent:S.sent,at:S.at&&new Date(S.at).toISOString(),raw:S.raw},hide,1);try{await navigator.clipboard.writeText(t);snack('복사했어요. 대화에 붙여넣어 주세요')}catch(e){snack('복사하지 못했어요')}},
- logout(){const big=store.big;store={big};save();key='';S.hash='';Object.assign(S,{st:'load',mode:null,room:null,devs:[],slots:null,draft:null,rep:null,sent:'',raw:{},set:{heat:null,floor:null,water:null}});go('login')}
+ logout(){store=mine();save();key='';S.hash='';Object.assign(S,{st:'load',mode:null,room:null,devs:[],slots:null,draft:null,rep:null,sent:'',raw:{},set:{heat:null,floor:null,water:null}});go('login')}
 };
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b&&!b.disabled)A[b.dataset.a](b.dataset)});
 document.addEventListener('submit',async e=>{e.preventDefault();if(S.busy)return;const id=$('lid').value.trim(),pw=$('lpw').value,keep=$('lk').checked;
   if(!id||!pw){S.err='아이디와 비밀번호를 모두 입력해 주세요.';return render()}
   S.busy=true;S.err='';render();
-  try{const h=await sha(pw);await login(id,h);if(store.id!==id)store={big:store.big};store.id=id;S.hash=h;if(keep)store.hash=h;else delete store.hash;save();S.busy=false;S.st='load';S.devs=[];go('home');refresh(true)}
+  try{const h=await sha(pw);await login(id,h);if(store.id!==id)store=mine();store.id=id;S.hash=h;if(keep)store.hash=h;else delete store.hash;save();S.busy=false;S.st='load';S.devs=[];go('home');refresh(true);weather()}
   catch(x){S.busy=false;S.err=x.kind==='auth'?'아이디나 비밀번호가 맞지 않아요. 귀뚜라미보일러 IoT 매니저에서 쓰는 것과 같은지 확인해 주세요.':x.kind==='net'?'휴대폰이 인터넷에 연결되지 않았어요.':'귀뚜라미 서버가 응답하지 않아요. 잠시 뒤 다시 해주세요.';render()}});
+document.addEventListener('change',e=>{const r=S.rg;if(e.target.id==='rp'){r.p=e.target.value;r.n=places(r.p)[0].n;render()}else if(e.target.id==='rn'){r.n=e.target.value;render()}});
 $('minus').innerHTML=ic('minus',32);$('plus').innerHTML=ic('plus',32);
 $('minus').onclick=()=>setTemp(S.set[S.mode]-1);$('plus').onclick=()=>setTemp(S.set[S.mode]+1);$('range').oninput=e=>setTemp(+e.target.value);
 $('next').onclick=()=>{if(S.mode==='rep')S.rt='rep';go('sched')};$('pow').onclick=()=>change('off','보일러를 껐어요');
 $('modes').innerHTML=['heat','floor','water','bath','away'].map(k=>`<button class="mode ${k==='away'?'wide':''}" data-m="${k}">${ic(M[k].i,28)}<span><b>${M[k].n}</b><small>${M[k].d}</small></span></button>`).join('');
 $('modes').onclick=e=>{const b=e.target.closest('.mode');if(!b||b.disabled||b.dataset.m===S.mode)return;const k=b.dataset.m;change(k,`${M[k].n}${k==='floor'||k==='water'?'로':'으로'} 바꿨어요`);$('home').scrollTo({top:0,behavior:'smooth'})};
 // 다른 기기와 번갈아 쓰는 중이면 서로 덜 밀어내도록 1분에 한 번만 확인
-setInterval(()=>{if(document.hidden||dialT||(Date.now()-kicked<300000&&Date.now()-polled<58000))return;polled=Date.now();refresh()},20000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});addEventListener('online',()=>refresh());
+setInterval(()=>{if(!document.hidden)weather();if(document.hidden||dialT||(Date.now()-kicked<300000&&Date.now()-polled<58000))return;polled=Date.now();refresh()},20000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){refresh();weather()}});addEventListener('online',()=>{refresh();wxTry=0;weather()});
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
-render();refresh(true);
+render();refresh(true);weather();
