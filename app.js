@@ -322,8 +322,8 @@ function home(){
   if(good&&locked)alt+=`<div class="ask"><b>벽에 있는 조절기와 같은가요?</b><p>기능: ${esc(k==='off'?'꺼짐':m.n||'기타 '+S.code)}<br>지금 방 온도: ${S.room===null?'확인 못 함':S.room+'°'}${t?`<br>설정 온도: ${t}°`:''}</p><p>같다고 확인해 주시면 조작할 수 있게 켜 드려요.</p><button class="pri" data-a="same">네, 같아요</button><button class="pri sec" data-a="diff">달라요</button></div>`;
   if($('say').textContent!==say)$('say').textContent=say;$('sub').textContent=sub;
   if($('alt')._h!==alt){$('alt').innerHTML=alt;$('alt')._h=alt}
-  if(dial){$('num').innerHTML=t+'<i>°</i>';$('numl').textContent=m.l;const r=$('range');r.min=m.lo;r.max=m.hi;r.value=t;r.disabled=locked;r.setAttribute('aria-valuetext',t+'도');r.style.setProperty('--p',`calc(14px + (100% - 28px) * ${(t-m.lo)/(m.hi-m.lo)})`);
-    $('minus').disabled=locked||t<=m.lo;$('plus').disabled=locked||t>=m.hi;$('lo').textContent=m.lo+'°';$('hi').textContent=m.hi+'°';$('sent').innerHTML=sent}
+  if(dial){$('num').innerHTML=t+'<i>°</i>';$('numl').textContent=m.l;
+    $('minus').disabled=locked||t<=m.lo;$('plus').disabled=locked||t>=m.hi;$('sent').innerHTML=sent}
   document.querySelectorAll('#modes .mode').forEach(b=>{b.setAttribute('aria-pressed',good&&b.dataset.m===k);b.disabled=locked});
   const rs=ranges(S.slots);
   $('next').innerHTML=ic('clock')+`<span><b>${k==='sched'?'시간 예약 사용 중':k==='rep'?'반복 예약 사용 중':'예약'}</b>${k==='rep'&&S.rep?repTxt(S.rep):k==='sched'&&S.slots&&nextAt(S.slots)!==null?`${sleeping()?'잠자는 시간에 맞춰요. ':''}${ko(nextAt(S.slots))}에 ${S.slots[nowSlot()]?'쉬어요':'난방해요'}`:k==='sched'&&rs.length?rs.map(rTxt).slice(0,2).join(', '):'정한 시간에 자동으로 난방해요'}</span>`+ic('right',20);
@@ -354,14 +354,22 @@ function dial24(s,live){
     at=(m,r)=>{const a=(m/1440*360+90)*Math.PI/180;return[(X+r*Math.cos(a)).toFixed(1),(Y+r*Math.sin(a)).toFixed(1)]},
     arc=(a,b,r)=>`A${r} ${r} 0 ${(b-a+1440)%1440>720?1:0} 1 ${at(b,r)}`,pie=(a,b,c)=>`<path class="${c}" d="M${X} ${Y}L${at(a,98)}${arc(a,b,98)}Z"/>`;
   const all=s.every(Boolean),heat=all?`<circle class="dh" cx="${X}" cy="${Y}" r="113"/>`:ranges(s).map(([a,b])=>`<path class="dh" d="M${at(a*30,113)}${arc(a*30,b*30%1440,113)}"/>`).join('');
-  let tick='';for(let h=0;h<24;h++)tick+=`<path class="dt" d="M${at(h*60,103)}L${at(h*60,h%6?107:123)}"/>`;
-  const d=new Date(),now=d.getHours()*60+d.getMinutes(),on=s[nowSlot()],lab=(x,y,a,b)=>`<text x="${x}" y="${y}">${b?`${a}<tspan x="${x}" dy="1.25em">${b}</tspan>`:a}</text>`,
-    ico=(n,y)=>`<g class="di ${n}" transform="translate(${X-13} ${y}) scale(1.08)">${P[n]}</g>`;
-  return`<figure class="dial24"><svg viewBox="0 0 340 304" role="img" aria-label="하루 예약 시계. 난방 ${s.some(Boolean)?ranges(s).map(rTxt).join(', '):'없음'}. 일출 ${hm(u.up)}, 일몰 ${hm(u.dn)}">
-  <circle class="dr" cx="${X}" cy="${Y}" r="113"/>${heat}${tick}${pie(u.up,u.dn,'dd')}${pie(u.dn,u.up,'dn')}${ico('sun',Y-86)}${ico('moon',Y+60)}
-  ${live?`<path class="dw" d="M${at(now,46)}L${at(now,123)}"/><circle class="dp" cx="${at(now,123)[0]}" cy="${at(now,123)[1]}" r="5"/>`:''}<circle class="dc" cx="${X}" cy="${Y}" r="48"/>
+  let tick='';for(let h=0;h<24;h++)tick+=`<path class="dt" d="M${at(h*60,h%6?118:103)}L${at(h*60,123)}"/>`;
+  // 둘레 글씨: 켜는 시각, 끄는 시각, 12시, 나머지 숫자 순서로 놓고 겹치면 뺀다
+  const box=[],put=(m,c,k=0)=>{ // k: 0 그대로, 1 '시' 빼기, 2 바깥 둘째 줄
+    m%=1440;const h=m/60|0,x=(h%12||12)+(m%60?':30':c&&k!==1?'시':''),f=c?13.5:12,w=[...x].reduce((a,q)=>a+(/[가-힣]/.test(q)?.88:/\d/.test(q)?.6:.28),0)*f/2+(c?4:1),H=c?9.5:7,
+    a=(m/1440*360+90)*Math.PI/180,R=127+Math.abs(Math.cos(a))*w+Math.abs(Math.sin(a))*H+(k===2?26:0),cx=X+R*Math.cos(a),cy=Y+R*Math.sin(a);
+    if(box.some(b=>Math.abs(b[0]-cx)<b[2]+w+1&&Math.abs(b[1]-cy)<b[3]+H+1))return c&&k<2?put(m,c,k+1):0;box.push([cx,cy,w,H]);
+    lbl+=`<g class="dl ${c}">${c?`<rect x="${(cx-w).toFixed(1)}" y="${(cy-H).toFixed(1)}" width="${(2*w).toFixed(1)}" height="${2*H}" rx="7"/>`:''}<text x="${cx.toFixed(1)}" y="${(cy+f*.36).toFixed(1)}">${x}</text></g>`};
+  let lbl='';const rg=all?[]:ranges(s);rg.forEach(x=>put(x[0]*30,'st'));const len=x=>(x[1]-x[0]+48)%48;[...rg].sort((p,q)=>len(q)-len(p)).forEach(x=>put(x[1]*30,'en')); // 긴 난방의 끝부터put(0,'');put(720,'');for(let h=1;h<24;h++)if(h!==12)put(h*60,'');
+  const x0=Math.floor(Math.min(0,...box.map(b=>Math.min(b[0]-b[2],340-b[0]-b[2])-2))),y0=Math.floor(Math.min(4,...box.map(b=>b[1]-b[3]-2))),y1=Math.ceil(Math.max(300,...box.map(b=>b[1]+b[3]+2)));
+  const d=new Date(),now=d.getHours()*60+d.getMinutes(),on=s[nowSlot()],
+    ico=(n,y)=>`<g class="di ${n}" transform="translate(${X-23} ${y}) scale(1.08)">${P[n]}</g>`;
+  return`<figure class="dial24"><svg viewBox="${x0} ${y0} ${340-2*x0} ${y1-y0}" role="img" aria-label="하루 예약 시계. 난방 ${s.some(Boolean)?ranges(s).map(rTxt).join(', '):'없음'}. 일출 ${hm(u.up)}, 일몰 ${hm(u.dn)}">
+  <circle class="dr" cx="${X}" cy="${Y}" r="113"/>${heat}${tick}${pie(u.up,u.dn,'dd')}${pie(u.dn,u.up,'dn')}${ico('sun',Y-86)}<text class="ap" x="${X+12}" y="${Y-68}">낮</text><text class="ap w" x="${X+12}" y="${Y+78}">밤</text><text class="ap" x="${X-51}" y="${Y-45}">오전</text><text class="ap" x="${X+51}" y="${Y-45}">오후</text>${ico('moon',Y+60)}
+  ${live?`<path class="dw" d="M${at(now,92)}L${at(now,123)}"/><circle class="dp" cx="${at(now,123)[0]}" cy="${at(now,123)[1]}" r="5"/>`:''}<circle class="dc" cx="${X}" cy="${Y}" r="48"/>
   <g class="dm">${live?`<text x="${X}" y="${Y-3}">${on?'난방 시간':'쉬는 시간'}</text><text x="${X}" y="${Y+18}" class="b">${hm(now)}</text>`:`<text x="${X}" y="${Y-5}">하루 난방</text><text x="${X}" y="${Y+19}" class="b">${s.filter(Boolean).length/2}시간</text>`}</g>
-  <g class="dl">${lab(X,18,'낮 12시')}${lab(X,298,'밤 12시')}${lab(22,Y-4,'오전','6시')}${lab(318,Y-4,'오후','6시')}</g></svg>
+  ${lbl}</svg>
   <figcaption><div><span class="key"><i></i>난방하는 시간</span><span class="key off"><i></i>쉬는 시간</span></div><div><span class="key">${ic('sun',20)}일출 <b>${hm(u.up)}</b></span><span class="key">${ic('moon',20)}일몰 <b>${hm(u.dn)}</b></span></div></figcaption>
   ${p?`<p class="dg">일출과 일몰은 ${p.n} 기준이에요.</p>`:`<button class="dg" data-a="region">서울 기준이에요. 우리 지역으로 바꾸기${ic('right',16)}</button>`}</figure>`;
 }
@@ -468,6 +476,8 @@ const A={
    const t=JSON.stringify({st:S.st,mode:S.mode,sent:S.sent,at:S.at&&new Date(S.at).toISOString(),raw:S.raw},hide,1);try{await navigator.clipboard.writeText(t);snack('복사했어요. 대화에 붙여넣어 주세요')}catch(e){snack('복사하지 못했어요')}},
  logout(){store=mine();save();key='';S.hash='';Object.assign(S,{st:'load',mode:null,room:null,devs:[],slots:null,rep:null,sent:'',raw:{},set:{heat:null,floor:null,water:null}});go('login')}
 };
+// 버튼을 누르면 짧게 진동. 진동을 막아 둔 휴대폰에서는 조용히 넘어간다
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(b&&!b.disabled)try{navigator.vibrate?.(b.id==='plus'||b.id==='minus'?25:15)}catch(x){}},true);
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b&&!b.disabled)A[b.dataset.a](b.dataset)});
 document.addEventListener('submit',async e=>{e.preventDefault();if(S.busy)return;const id=$('lid').value.trim(),pw=$('lpw').value,keep=$('lk').checked;
   if(!id||!pw){S.err='아이디와 비밀번호를 모두 입력해 주세요.';return render()}
@@ -478,7 +488,7 @@ document.addEventListener('change',e=>{const qi=e.target.dataset.q;if(qi){(qi===
  const r=S.rg,k=e.target.dataset.tip,t=S.td;if(k){t[k]=+e.target.value;if(k==='base')t.max=Math.max(t.max,t.base);if(k==='max')t.base=Math.min(t.max,t.base);if(k==='c1')t.c2=Math.min(t.c2,t.c1-1);if(k==='c2')t.c1=Math.max(t.c1,t.c2+1);if(k==='d1')t.d2=Math.max(t.d2,t.d1);if(k==='d2')t.d1=Math.min(t.d1,t.d2);return render()}
  if(e.target.id==='rp'){r.p=e.target.value;r.n=places(r.p)[0].n;render()}else if(e.target.id==='rn'){r.n=e.target.value;render()}});
 $('minus').innerHTML=ic('minus',32);$('plus').innerHTML=ic('plus',32);
-$('minus').onclick=()=>setTemp(S.set[S.mode]-1);$('plus').onclick=()=>setTemp(S.set[S.mode]+1);$('range').oninput=e=>setTemp(+e.target.value);
+$('minus').onclick=()=>setTemp(S.set[S.mode]-1);$('plus').onclick=()=>setTemp(S.set[S.mode]+1);
 $('next').onclick=()=>go('sched');$('pow').onclick=()=>change('off','보일러를 껐어요');
 $('modes').innerHTML=['heat','floor','water','bath','away'].map(k=>`<button class="mode ${k==='away'?'wide':''}" data-m="${k}">${ic(M[k].i,28)}<span><b>${M[k].n}</b><small>${M[k].d}</small></span></button>`).join('');
 $('modes').onclick=e=>{const b=e.target.closest('.mode');if(!b||b.disabled||b.dataset.m===S.mode)return;const k=b.dataset.m;change(k,`${M[k].n}${k==='floor'||k==='water'?'로':'으로'} 바꿨어요`);$('home').scrollTo({top:0,behavior:'smooth'})};
