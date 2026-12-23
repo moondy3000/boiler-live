@@ -37,7 +37,7 @@ const num=(v,lo,hi)=>{const s=String(v??'');if(!/^[0-9a-f]{1,2}$/i.test(s))retur
 /* ---- 저장: 로그인 정보는 이 휴대폰에만 ---- */
 const KEY='kiturami-live';
 let store={};try{store=JSON.parse(localStorage[KEY]||'{}')}catch(e){}
-const mine=()=>({big:store.big,wx:store.wx,wxd:store.wxd}); // 계정과 상관없는 설정
+const mine=()=>({big:store.big,wx:store.wx,wxd:store.wxd,tip:store.tip,tipNo:store.tipNo}); // 계정과 상관없는 설정
 const save=()=>{try{localStorage[KEY]=JSON.stringify(store)}catch(e){}};
 
 const S={view:store.id&&store.hash?'home':'login',st:'load',mode:null,code:'',room:null,set:{heat:null,floor:null,water:null},bath:null,
@@ -254,9 +254,34 @@ function wxPage(){
 }
 function regionPage(){
   const r=S.rg,o=(a,s)=>a.map(x=>`<option ${x===s?'selected':''}>${x}</option>`).join('');
-  return`<div class="page"><button class="back" data-a="go" data-v="${r.back}">${ic('left')}${{set:'설정',wx:'날씨'}[r.back]||'홈'}</button><h2>날씨 지역 정하기</h2><p class="lead">집이 있는 시·군을 고르세요. 이 휴대폰에만 저장돼요.</p>
+  return`<div class="page"><button class="back" data-a="go" data-v="${r.back}">${ic('left')}${{set:'설정',wx:'날씨',tip:'온도 추천'}[r.back]||'홈'}</button><h2>날씨 지역 정하기</h2><p class="lead">집이 있는 시·군을 고르세요. 이 휴대폰에만 저장돼요.</p>
   <div class="times pick" style="margin-top:22px"><label>시·도<select id="rp">${o(Object.keys(REG),r.p)}</select></label><label>시·군<select id="rn">${o(places(r.p).map(x=>x.n),r.n)}</select></label></div>
   <div class="stack"><button class="pri" data-a="rsave">${r.n} 날씨 보기</button></div><p class="fine">날씨를 받으려고 고른 시·군의 위치만 Open-Meteo에 보내요. 아이디나 보일러 정보는 보내지 않아요.</p></div>`;
+}
+
+/* ---- 날씨에 맞춘 온도 추천: 제안만 하고, 눌렀을 때만 보낸다 ----
+   평소 온도(base)를 기준으로 계산하므로 여러 휴대폰에서 눌러도 계속 더해지지 않는다 */
+const TIP={base:20,c1:0,d1:1,c2:-10,d2:2,max:24};
+const coldest=()=>{const w=wxData();if(!w)return null;const H=w.d.h,i=H.time.findIndex(t=>t>=seoul().slice(0,13)+':00');if(i<0)return null;const a=[...H.temperature_2m.slice(i,i+13),w.d.c.temperature_2m].filter(x=>typeof x==='number');return a.length?Math.round(Math.min(...a))||0:null};
+const tipFor=(t,c)=>Math.max(t.base,Math.min(t.max,t.base+(c<t.c2?t.d2:c<t.c1?t.d1:0)));
+function tipCard(){
+  const c=coldest(),t=store.tip,now=S.set.heat;let h='';
+  if(can()&&S.mode==='heat'&&now&&c!==null&&!jobs&&!dialT){
+    if(!t)h=`<div class="tip"><p><b>날씨에 맞춰 온도를 추천해 드릴까요?</b>추운 날 알려드리고, 눌러야만 바뀌어요.</p><div><button class="pri" data-a="tip">평소 온도 정하기</button><button class="pri sec" data-a="tipoff">안 할래요</button></div></div>`;
+    else if(t.on&&store.tipNo!==seoul().slice(0,10)){const to=tipFor(t,c),up=now<to&&to>t.base,down=now>to&&store.tipTo===now;
+      if(up||down)h=`<div class="tip"><p><b>${up?`${to}°로 올릴까요?`:`${to}°로 내릴까요?`}</b>${up?`앞으로 12시간 안에 바깥이 ${c}°까지 내려가요.`:to===t.base?'추위가 풀렸어요. 평소 온도로 돌아가요.':'추위가 조금 누그러졌어요.'}</p><div><button class="pri" data-a="tipgo" data-n="${to}">${to}°로 ${up?'올리기':'내리기'}</button><button class="pri sec" data-a="tipno">오늘은 괜찮아요</button></div></div>`}
+  }
+  const o=$('tip');if(o._h!==h){o.innerHTML=h;o._h=h}
+}
+function tipPage(){
+  const t=S.td,c=coldest(),on=store.tip&&store.tip.on,sel=(k,lo,hi,f)=>{let x='';for(let i=lo;i<=hi;i++)x+=`<option value="${i}" ${i===t[k]?'selected':''}>${f(i)}</option>`;return`<select data-tip="${k}">${x}</select>`},d=i=>i+'°',b=i=>i+'° 아래면',u=i=>i+'° 올리기';
+  return`<div class="page"><button class="back" data-a="go" data-v="${t.back}">${ic('left')}${t.back==='set'?'설정':'홈'}</button><h2>날씨에 맞춘 온도 추천</h2><p class="lead">추운 날 홈에서 알려드려요. 누르기 전에는 보일러 온도가 바뀌지 않아요.</p>
+  ${place()?'':`<div class="note">날씨를 보려면 지역을 먼저 정해야 해요.<button class="pri" data-a="region">날씨 지역 정하기</button></div>`}
+  <h3>춥지 않은 날의 온도</h3><div class="times pick"><label>평소 온도${sel('base',10,30,d)}</label><label>추천할 가장 높은 온도${sel('max',10,30,d)}</label></div>
+  <h3>추운 날</h3><div class="times pick"><label>바깥 온도가${sel('c1',-15,10,b)}</label><label>평소보다${sel('d1',1,4,u)}</label></div>
+  <h3>아주 추운 날</h3><div class="times pick"><label>바깥 온도가${sel('c2',-25,9,b)}</label><label>평소보다${sel('d2',1,5,u)}</label></div>
+  ${c===null?'':`<div class="sum"><b>오늘 추천은 ${tipFor(t,c)}°예요</b><p>앞으로 12시간 중 가장 추울 때가 ${c}°예요.</p></div>`}
+  <div class="stack"><button class="pri" data-a="tipsave">${on?'저장하기':'추천 켜기'}</button>${on?'<button class="pri sec" data-a="tipoff">추천 끄기</button>':''}</div><p class="fine">난방을 쓸 때만 추천해요. 이 휴대폰에만 저장돼요.</p></div>`;
 }
 
 /* ---- 화면 ---- */
@@ -267,7 +292,7 @@ const repTxt=r=>`${r.h}시간 쉬고 ${r.m}분 난방`;
 function snack(t,u){undo=u;clearTimeout(snackT);$('snack').innerHTML=`<div class="snack" role="status"><span>${t}</span>${u?'<button data-a="undo">되돌리기</button>':''}</div>`;snackT=setTimeout(()=>$('snack').innerHTML='',6000)}
 
 function home(){
-  wxStrip();
+  wxStrip();tipCard();
   const k=S.mode,m=M[k]||{},t=S.set[k],st=S.st,good=st==='ok',on=k&&k!=='off',locked=!can();
   // 불꽃: 공식 앱과 같이 온도를 비교해 추정. 알 수 없는 기능에서는 숨김
   let run=null;if(good){if(k==='heat'&&S.room!==null&&t)run=S.room<t;else if(k==='off')run=false;else if(k==='sched'&&S.slots)run=!!S.slots[nowSlot()]}
@@ -333,8 +358,9 @@ function other(){
     <div class="stack"><button class="pri ${a>1&&b>1?'':'sec'}" data-a="sigcopy" ${s.length?'':'disabled'}>기록 복사하기</button>${s.length?'<button class="pri sec" data-a="sigclear">기록 지우기</button>':''}</div><p class="fine">아이디, 이름, 제품 번호는 기록하지 않아요.</p></div>`}
   if(v==='wx')h=wxPage();
   if(v==='region')h=regionPage();
+  if(v==='tip')h=tipPage();
   if(v==='set'){
-    h=`<div class="page"><h2>설정</h2><h3>화면</h3><div class="list"><div class="row"><span>큰 글씨로 보기</span><button class="sw" role="switch" aria-checked="${!!store.big}" aria-label="큰 글씨로 보기" data-a="big"></button></div><button class="row" data-a="region"><span>날씨 지역<small>${place()?store.wx.replace('|',' ').replace(/^(\S+) \1$/,'$1'):'아직 정하지 않았어요'}</small></span>${ic('right',20)}</button></div>
+    h=`<div class="page"><h2>설정</h2><h3>화면</h3><div class="list"><div class="row"><span>큰 글씨로 보기</span><button class="sw" role="switch" aria-checked="${!!store.big}" aria-label="큰 글씨로 보기" data-a="big"></button></div><button class="row" data-a="region"><span>날씨 지역<small>${place()?store.wx.replace('|',' ').replace(/^(\S+) \1$/,'$1'):'아직 정하지 않았어요'}</small></span>${ic('right',20)}</button><button class="row" data-a="tip"><span>날씨에 맞춘 온도 추천<small>${store.tip&&store.tip.on?`켜짐, 평소 온도 ${store.tip.base}°`:'꺼짐'}</small></span>${ic('right',20)}</button></div>
     ${S.devs.length>1?`<h3>보일러 고르기</h3><div class="list">${S.devs.map((d,i)=>`<button class="row" data-a="dev" data-n="${i}"><span>${esc(d.deviceAlias||'보일러 '+(i+1))}</span>${d.nodeId===store.node?ic('check',22):''}</button>`).join('')}</div>`:''}
     <h3>문제가 있을 때</h3><div class="list"><button class="row" data-a="copy"><span>연결 정보 복사하기<small>아이디, 비밀번호, 제품 번호는 빠져요</small></span>${ic('right',20)}</button><button class="row" data-a="go" data-v="sig"><span>작동 신호 찾기<small>조절기 불과 앱의 불꽃을 맞추기 위한 기록</small></span>${ic('right',20)}</button>${store.ok?`<button class="row" data-a="lock"><span>조작 잠그고 다시 확인하기<small>상태 보기만 할 수 있게 돼요</small></span>${ic('right',20)}</button>`:''}</div>
     <h3>계정</h3><div class="list"><div class="row"><span>${esc(store.id||'')}<small>귀뚜라미보일러 IoT 매니저 계정</small></span></div><button class="row" data-a="logout"><span class="bad">로그아웃<small>이 휴대폰에 저장한 로그인 정보를 지워요</small></span></button></div>
@@ -344,7 +370,7 @@ function other(){
   o.innerHTML=h;o._h=h;if(keep){[$('lid').value,$('lpw').value]=keep;$('lk').checked=keep[2]}if(q)o.querySelector(q)?.focus({preventScroll:true});
 }
 function render(){
-  const h=S.view==='home',t={edit:'sched',set:'set',sig:'set',sched:'sched',region:S.rg&&S.rg.back==='set'?'set':'home'}[S.view]||'home';
+  const h=S.view==='home',t={edit:'sched',set:'set',sig:'set',sched:'sched',region:S.rg&&S.rg.back==='set'?'set':'home',tip:S.td&&S.td.back==='set'?'set':'home'}[S.view]||'home';
   $('home').hidden=!h;$('other').hidden=h;$('tabs').hidden=S.view==='login';$('app').style.setProperty('--k',store.big?1.2:1);$('app').classList.toggle('xl',!!store.big);
   if(h)home();else other();
   $('tabs').innerHTML=[['home','홈','home'],['sched','예약','clock'],['set','설정','gear']].map(([v,n,i])=>`<button data-a="go" data-v="${v}" ${t===v?'aria-current="page"':''}>${ic(i)}${n}</button>`).join('');
@@ -373,9 +399,15 @@ const A={
  async sigcopy(){try{await navigator.clipboard.writeText(sigText());snack('복사했어요. 대화에 붙여넣어 주세요')}catch(e){snack('복사하지 못했어요')}},
  region(){const[p,n]=place()?store.wx.split('|'):['강원',places('강원')[0].n];S.rg={p,n,back:S.view};go('region')},
  rsave(){const r=S.rg;store.wx=r.p+'|'+r.n;save();wxBad=false;weather(true);go('home')},
+ tip(){const n=S.set.heat;S.td={...TIP,base:n>=10&&n<=30?n:20,...store.tip,back:S.view==='set'?'set':'home'};S.td.max=Math.max(S.td.max,S.td.base);go('tip')},
+ tipsave(){const{back,...t}=S.td;store.tip={...t,on:1};delete store.tipNo;save();go('home');snack('추운 날 홈에서 알려드릴게요')},
+ tipoff(){store.tip={...store.tip,on:0};save();if(S.view==='tip')go(S.td.back);else render();snack('추천을 껐어요. 설정에서 다시 켤 수 있어요')},
+ tipno(){store.tipNo=seoul().slice(0,10);save();render()},
+ tipgo(d){if(!can()||S.mode!=='heat'||jobs)return;const old=S.set.heat,t=+d.n;S.set.heat=t;store.tipTo=t>store.tip.base?t:0;save();send(...plan('heat'));
+   snack(`${t}°로 ${t>old?'올렸':'내렸'}어요`,()=>{S.set.heat=old;store.tipTo=t<old?old:0;store.tipNo=seoul().slice(0,10);save();S.mode='heat';send(...plan('heat'))})},
  wxagain(){wxBad=false;render();weather(true)},
  big(){store.big=!store.big;save();render()},
- dev(d){const x=S.devs[+d.n];if(x.nodeId===store.node)return;store.node=x.nodeId;store.parent=x.parentId;store.name=x.deviceAlias;save();Object.assign(S,{st:'load',mode:null,room:null,slots:null,draft:null,rep:null,bath:null,sent:'',set:{heat:null,floor:null,water:null},raw:{}});go('home');refresh(true)},
+ dev(d){const x=S.devs[+d.n];if(x.nodeId===store.node)return;delete store.tipTo;store.node=x.nodeId;store.parent=x.parentId;store.name=x.deviceAlias;save();Object.assign(S,{st:'load',mode:null,room:null,slots:null,draft:null,rep:null,bath:null,sent:'',set:{heat:null,floor:null,water:null},raw:{}});go('home');refresh(true)},
  async copy(){const hide=(k,v)=>/node|parent|alias|member|user|name|key|addr|tel|phone|mail|serial|ip|mac|slave/i.test(k)&&typeof v!=='object'?'(가림)':v;
    const t=JSON.stringify({st:S.st,mode:S.mode,sent:S.sent,at:S.at&&new Date(S.at).toISOString(),raw:S.raw},hide,1);try{await navigator.clipboard.writeText(t);snack('복사했어요. 대화에 붙여넣어 주세요')}catch(e){snack('복사하지 못했어요')}},
  logout(){store=mine();save();key='';S.hash='';Object.assign(S,{st:'load',mode:null,room:null,devs:[],slots:null,draft:null,rep:null,sent:'',raw:{},set:{heat:null,floor:null,water:null}});go('login')}
@@ -386,7 +418,8 @@ document.addEventListener('submit',async e=>{e.preventDefault();if(S.busy)return
   S.busy=true;S.err='';render();
   try{const h=await sha(pw);await login(id,h);if(store.id!==id)store=mine();store.id=id;S.hash=h;if(keep)store.hash=h;else delete store.hash;save();S.busy=false;S.st='load';S.devs=[];go('home');refresh(true);weather()}
   catch(x){S.busy=false;S.err=x.kind==='auth'?'아이디나 비밀번호가 맞지 않아요. 귀뚜라미보일러 IoT 매니저에서 쓰는 것과 같은지 확인해 주세요.':x.kind==='net'?'휴대폰이 인터넷에 연결되지 않았어요.':'귀뚜라미 서버가 응답하지 않아요. 잠시 뒤 다시 해주세요.';render()}});
-document.addEventListener('change',e=>{const r=S.rg;if(e.target.id==='rp'){r.p=e.target.value;r.n=places(r.p)[0].n;render()}else if(e.target.id==='rn'){r.n=e.target.value;render()}});
+document.addEventListener('change',e=>{const r=S.rg,k=e.target.dataset.tip,t=S.td;if(k){t[k]=+e.target.value;if(k==='base')t.max=Math.max(t.max,t.base);if(k==='max')t.base=Math.min(t.max,t.base);if(k==='c1')t.c2=Math.min(t.c2,t.c1-1);if(k==='c2')t.c1=Math.max(t.c1,t.c2+1);if(k==='d1')t.d2=Math.max(t.d2,t.d1);if(k==='d2')t.d1=Math.min(t.d1,t.d2);return render()}
+ if(e.target.id==='rp'){r.p=e.target.value;r.n=places(r.p)[0].n;render()}else if(e.target.id==='rn'){r.n=e.target.value;render()}});
 $('minus').innerHTML=ic('minus',32);$('plus').innerHTML=ic('plus',32);
 $('minus').onclick=()=>setTemp(S.set[S.mode]-1);$('plus').onclick=()=>setTemp(S.set[S.mode]+1);$('range').oninput=e=>setTemp(+e.target.value);
 $('next').onclick=()=>{if(S.mode==='rep')S.rt='rep';go('sched')};$('pow').onclick=()=>change('off','보일러를 껐어요');
