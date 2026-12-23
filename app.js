@@ -230,18 +230,24 @@ const seoul=()=>new Date(Date.now()+32400000).toISOString(); // 한국 시각
 const clock=t=>new Date(t).toLocaleTimeString('ko-KR',{hour:'numeric',minute:'2-digit'});
 function wxDays(d){const a=d.y.time.map((t,i)=>({t,c:d.y.weather_code[i],hi:d.y.temperature_2m_max[i],lo:d.y.temperature_2m_min[i],r:d.y.precipitation_probability_max[i]})).filter(x=>x.t>=seoul().slice(0,10));
   return a.map((x,i)=>({...x,n:['오늘','내일','모레'][i]||'일월화수목금토'[new Date(x.t+'T00:00Z').getUTCDay()]+'요일'}))}
+function wxHours(d,n,slim){ // 지금부터 n칸. 첫 칸은 관측에 가까운 현재 값
+  const H=d.h,now=seoul().slice(0,13)+':00',i0=H.time.findIndex(t=>t>=now);if(i0<0)return'';
+  const a=H.time.slice(i0,i0+n).map((t,k)=>({x:+t.slice(11,13),k,c:k?H.weather_code[i0+k]:d.c.weather_code,day:k?H.is_day[i0+k]:d.c.is_day,v:k?H.temperature_2m[i0+k]:d.c.temperature_2m,r:H.precipitation_probability[i0+k]})),wet=a.some(x=>x.r>=30);
+  if(slim)return a.map(({x,k,c,day,v})=>`<li><span>${k?(x&&(k===1||x===12||x===1)?(x<12?'오전 ':'오후 '):'')+(x===0?'자정':(x%12||12)+'시'):'지금'}</span><b>${ic(sky(c,day)[1],16)}${deg(v)}</b></li>`).join('');
+  return a.map(({x,k,c,day,v,r})=>`<li><span>${k?(x===0?'자정':(x<12?'오전 ':'오후 ')+(x%12||12)+'시'):'지금'}</span>${ic(sky(c,day)[1],26)}<b>${deg(v)}</b>${wet?`<small>${r>=30?r+'%':''}</small>`:''}</li>`).join('');
+}
 function wxStrip(){
   const p=place(),w=wxData();let h;
-  if(!p)h=`<button class="wx" data-a="region">${ic('pin',28)}<span class="wn"><b>날씨 지역 정하기</b><small>지역을 고르면 여기에 예보가 보여요</small></span>${ic('right',20)}</button>`;
-  else if(!w)h=`<button class="wx" data-a="${wxBad?'wxagain':'region'}">${ic(wxBad?'x':'wait',28)}<span class="wn"><b>${p.n}</b><small>${wxBad?'날씨를 불러오지 못했어요. 눌러서 다시 해보기':'날씨를 불러오는 중'}</small></span></button>`;
-  else{const c=w.d.c,s=sky(c.weather_code,c.is_day);
-    h=`<button class="wx" data-a="go" data-v="wx" aria-label="${p.n} 지금 ${deg(c.temperature_2m)} ${s[0]}, 자세한 예보 보기"><span class="wl">${ic(s[1],34)}<span class="wn"><small>${p.n}</small><b class="wt">${deg(c.temperature_2m)}</b><small>${Date.now()-w.t>3600000?clock(w.t)+' 기준':s[0]}</small></span></span><span class="wd">${wxDays(w.d).slice(0,3).map(x=>`<span>${x.n}${ic(sky(x.c)[1],22)}<b>${deg(x.lo)}<i>/</i>${deg(x.hi)}</b></span>`).join('')}</span></button>`}
+  if(!p)h=`<button class="wx" data-a="region">${ic('pin',22)}<span class="wn"><b>날씨 지역 정하기</b></span>${ic('right',16)}</button>`;
+  else if(!w)h=`<button class="wx" data-a="${wxBad?'wxagain':'region'}">${ic(wxBad?'x':'wait',22)}<span class="wn"><b>${p.n}</b> <small>${wxBad?'날씨를 못 받았어요. 다시 받기':'날씨를 불러오는 중'}</small></span></button>`;
+  else{const c=w.d.c,s=sky(c.weather_code,c.is_day),t=wxDays(w.d)[0];
+    h=`<button class="wx" data-a="go" data-v="wx" aria-label="${p.n} 지금 ${deg(c.temperature_2m)} ${s[0]}, 자세한 예보 보기">${ic(s[1],22)}<span class="wn"><b>${p.n} ${deg(c.temperature_2m)}</b> <small>${Date.now()-w.t>3600000?clock(w.t)+' 기준':s[0]}</small></span>${t?`<span class="wd">오늘 <b>${deg(t.lo)}<i>/</i>${deg(t.hi)}</b></span>`:''}${ic('right',16)}</button><ul class="wh wh12" tabindex="0" aria-label="앞으로 12시간 기온">${wxHours(w.d,13,1)}</ul>`}
   const o=$('wx');if(o._h!==h){o.innerHTML=h;o._h=h}
 }
 function wxPage(){
   const p=place(),w=wxData(),back=`<button class="back" data-a="go" data-v="home">${ic('left')}홈</button>`;
   if(!p||!w)return`<div class="page">${back}<h2>날씨</h2><p class="empty" style="margin-top:22px">${wxBad?'날씨를 불러오지 못했어요.':'날씨를 불러오는 중이에요.'}</p><div class="stack"><button class="pri" data-a="wxagain">다시 불러오기</button><button class="pri sec" data-a="region">지역 바꾸기</button></div></div>`;
-  const c=w.d.c,s=sky(c.weather_code,c.is_day),H=w.d.h,i0=Math.max(0,H.time.findIndex(t=>t>=seoul().slice(0,13)+':00')),hr=H.time.slice(i0,i0+24).map((t,k)=>{const i=i0+k,x=+t.slice(11,13);return`<li><span>${k?(x===0?'자정':(x<12?'오전 ':'오후 ')+(x%12||12)+'시'):'지금'}</span>${ic(sky(H.weather_code[i],H.is_day[i])[1],26)}<b>${deg(H.temperature_2m[i])}</b><small>${H.precipitation_probability[i]>=30?H.precipitation_probability[i]+'%':''}</small></li>`}).join('');
+  const c=w.d.c,s=sky(c.weather_code,c.is_day),hr=wxHours(w.d,24);
   return`<div class="page">${back}<h2>${p.n} 날씨</h2><div class="sum wnow">${ic(s[1],56)}<div><b>${deg(c.temperature_2m)} ${s[0]}</b><p>몸으로 느끼는 온도 ${deg(c.apparent_temperature)}</p></div></div>
   <h3>앞으로 24시간</h3><ul class="wh" tabindex="0" aria-label="시간별 날씨">${hr}</ul><h3>이번 주</h3><div class="list">${wxDays(w.d).map(x=>{const k=sky(x.c);return`<div class="row wy">${ic(k[1],26)}<span>${x.n}<small>${k[0]}${x.r>=30?`, 비나 눈 올 확률 ${x.r}%`:''}</small></span><b>${deg(x.lo)} / ${deg(x.hi)}</b></div>`}).join('')}</div>
   <div class="stack"><button class="pri sec" data-a="region">${ic('pin',22)}지역 바꾸기</button></div><p class="fine">${clock(w.t)}에 받은 예보예요. 낮은 온도 / 높은 온도 순서예요.<br>날씨 정보: <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a></p></div>`;
