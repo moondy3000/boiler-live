@@ -254,9 +254,9 @@ function wxPage(){
 }
 function regionPage(){
   const r=S.rg,o=(a,s)=>a.map(x=>`<option ${x===s?'selected':''}>${x}</option>`).join('');
-  return`<div class="page"><button class="back" data-a="go" data-v="${r.back}">${ic('left')}${{set:'설정',wx:'날씨',tip:'온도 추천'}[r.back]||'홈'}</button><h2>날씨 지역 정하기</h2><p class="lead">집이 있는 시·군을 고르세요. 이 휴대폰에만 저장돼요.</p>
+  return`<div class="page"><button class="back" data-a="go" data-v="${r.back}">${ic('left')}${{set:'설정',wx:'날씨',tip:'온도 추천',sched:'예약',q:'예약'}[r.back]||'홈'}</button><h2>날씨 지역 정하기</h2><p class="lead">집이 있는 시·군을 고르세요. 이 휴대폰에만 저장돼요.</p>
   <div class="times pick" style="margin-top:22px"><label>시·도<select id="rp">${o(Object.keys(REG),r.p)}</select></label><label>시·군<select id="rn">${o(places(r.p).map(x=>x.n),r.n)}</select></label></div>
-  <div class="stack"><button class="pri" data-a="rsave">${r.n} 날씨 보기</button></div><p class="fine">날씨를 받으려고 고른 시·군의 위치만 Open-Meteo에 보내요. 아이디나 보일러 정보는 보내지 않아요.</p></div>`;
+  <div class="stack"><button class="pri" data-a="rsave">${r.n}${r.back==='sched'||r.back==='q'?' 기준으로 보기':' 날씨 보기'}</button></div><p class="fine">날씨를 받으려고 고른 시·군의 위치만 Open-Meteo에 보내요. 아이디나 보일러 정보는 보내지 않아요.</p></div>`;
 }
 
 /* ---- 날씨에 맞춘 온도 추천: 제안만 하고, 눌렀을 때만 보낸다 ----
@@ -326,7 +326,7 @@ function home(){
     $('minus').disabled=locked||t<=m.lo;$('plus').disabled=locked||t>=m.hi;$('lo').textContent=m.lo+'°';$('hi').textContent=m.hi+'°';$('sent').innerHTML=sent}
   document.querySelectorAll('#modes .mode').forEach(b=>{b.setAttribute('aria-pressed',good&&b.dataset.m===k);b.disabled=locked});
   const rs=ranges(S.slots);
-  $('next').innerHTML=ic('clock')+`<span><b>${k==='sched'?'시간 예약 사용 중':k==='rep'?'반복 예약 사용 중':'예약'}</b>${k==='rep'&&S.rep?repTxt(S.rep):sleeping()?`잠자는 시간 ${rTxt([store.sleep.b,store.sleep.w])}에 맞춰요`:k==='sched'&&rs.length?rs.map(rTxt).slice(0,2).join(', '):'정한 시간에 자동으로 난방해요'}</span>`+ic('right',20);
+  $('next').innerHTML=ic('clock')+`<span><b>${k==='sched'?'시간 예약 사용 중':k==='rep'?'반복 예약 사용 중':'예약'}</b>${k==='rep'&&S.rep?repTxt(S.rep):k==='sched'&&S.slots&&nextAt(S.slots)!==null?`${sleeping()?'잠자는 시간에 맞춰요. ':''}${ko(nextAt(S.slots))}에 ${S.slots[nowSlot()]?'쉬어요':'난방해요'}`:k==='sched'&&rs.length?rs.map(rTxt).slice(0,2).join(', '):'정한 시간에 자동으로 난방해요'}</span>`+ic('right',20);
 }
 /* ---- 예약: 질문에 답하며 고르기 ---- */
 const WHEN=[['am','아침에 일어날 때','part',12,18],['day','낮에 집에 있을 때','sun',18,36],['pm','저녁에 집에 있을 때','home',36,46],['zz','잠잘 때','moon',46,12]];
@@ -338,16 +338,44 @@ const NIGHT=[['더워서 깨요','잠든 뒤에는 쉬고, 일어나기 1시간 
 function sleepSlots({b,w,lv},day){const d=toSlots(day),n=(w-b+48)%48;for(let i=0;i<n;i++)d[(b+i)%48]=NIGHT[lv][2](i,n)?1:0;return d}
 const qSlots=q=>q.sl?sleepSlots(q.sl,q.parts):toSlots(q.parts);
 const sleeping=()=>{const z=store.sleep;return S.mode==='sched'&&S.slots&&z&&sleepSlots(z,z.day).join()===S.slots.join()?z:null};
-const bar=s=>{const o=[];for(let i=0,a=-1;i<=48;i++){if(s[i]&&a<0)a=i;else if(!s[i]&&a>=0){o.push(`<i style="left:${a/.48}%;width:${(i-a)/.48}%"></i>`);a=-1}}const n=new Date();
-  return`<div class="day"><div style="position:relative"><div class="track">${o.join('')}</div><span class="now" style="left:${(n.getHours()*60+n.getMinutes())/14.4}%"></span></div>${hours(['밤 12시','6시','낮 12시','18시','밤 12시'])}</div>`};
+// 고른 지역의 오늘 해 뜨고 지는 시각(한국 시각, 분). 인터넷 없이 위치와 날짜로 계산
+function sunTimes(la,lo,ms=Date.now()){
+  const R=Math.PI/180,J=Math.floor((ms+32400000)/864e5)-10957-lo/360,M=(357.5291+.98560028*J)%360*R,
+    L=(M/R+1.9148*Math.sin(M)+.02*Math.sin(2*M)+.0003*Math.sin(3*M)+282.9372)%360*R,noon=J+.0053*Math.sin(M)-.0069*Math.sin(2*L),
+    sd=Math.sin(L)*Math.sin(23.44*R),w=Math.acos((Math.sin(-.833*R)-Math.sin(la*R)*sd)/(Math.cos(la*R)*Math.cos(Math.asin(sd))))/R/360,
+    m=x=>Math.round((((x%1)+1)%1*1440+1260)%1440);
+  return{up:m(noon-w),dn:m(noon+w)};
+}
+const hm=m=>`${m<720?'오전':'오후'} ${Math.floor(m/60)%12||12}:${String(m%60).padStart(2,'0')}`;
+const nextAt=s=>{const n=nowSlot();for(let i=1;i<48;i++)if(s[(n+i)%48]!==s[n])return(n+i)%48;return null};
+// 24시간 원형 시계: 낮 12시가 위, 밤 12시가 아래. 안쪽은 낮과 밤, 바깥 테두리는 난방하는 시간
+function dial24(s,live){
+  const p=place(),g=p||{la:37.57,lo:126.98},u=sunTimes(+g.la,+g.lo),X=170,Y=152,
+    at=(m,r)=>{const a=(m/1440*360+90)*Math.PI/180;return[(X+r*Math.cos(a)).toFixed(1),(Y+r*Math.sin(a)).toFixed(1)]},
+    arc=(a,b,r)=>`A${r} ${r} 0 ${(b-a+1440)%1440>720?1:0} 1 ${at(b,r)}`,pie=(a,b,c)=>`<path class="${c}" d="M${X} ${Y}L${at(a,98)}${arc(a,b,98)}Z"/>`;
+  const all=s.every(Boolean),heat=all?`<circle class="dh" cx="${X}" cy="${Y}" r="113"/>`:ranges(s).map(([a,b])=>`<path class="dh" d="M${at(a*30,113)}${arc(a*30,b*30%1440,113)}"/>`).join('');
+  let tick='';for(let h=0;h<24;h++)tick+=`<path class="dt" d="M${at(h*60,103)}L${at(h*60,h%6?107:123)}"/>`;
+  const d=new Date(),now=d.getHours()*60+d.getMinutes(),on=s[nowSlot()],lab=(x,y,a,b)=>`<text x="${x}" y="${y}">${b?`${a}<tspan x="${x}" dy="1.25em">${b}</tspan>`:a}</text>`,
+    ico=(n,y)=>`<g class="di ${n}" transform="translate(${X-13} ${y}) scale(1.08)">${P[n]}</g>`;
+  return`<figure class="dial24"><svg viewBox="0 0 340 304" role="img" aria-label="하루 예약 시계. 난방 ${s.some(Boolean)?ranges(s).map(rTxt).join(', '):'없음'}. 일출 ${hm(u.up)}, 일몰 ${hm(u.dn)}">
+  <circle class="dr" cx="${X}" cy="${Y}" r="113"/>${heat}${tick}${pie(u.up,u.dn,'dd')}${pie(u.dn,u.up,'dn')}${ico('sun',Y-86)}${ico('moon',Y+60)}
+  ${live?`<path class="dw" d="M${at(now,46)}L${at(now,123)}"/><circle class="dp" cx="${at(now,123)[0]}" cy="${at(now,123)[1]}" r="5"/>`:''}<circle class="dc" cx="${X}" cy="${Y}" r="48"/>
+  <g class="dm">${live?`<text x="${X}" y="${Y-3}">${on?'난방 시간':'쉬는 시간'}</text><text x="${X}" y="${Y+18}" class="b">${hm(now)}</text>`:`<text x="${X}" y="${Y-5}">하루 난방</text><text x="${X}" y="${Y+19}" class="b">${s.filter(Boolean).length/2}시간</text>`}</g>
+  <g class="dl">${lab(X,18,'낮 12시')}${lab(X,298,'밤 12시')}${lab(22,Y-4,'오전','6시')}${lab(318,Y-4,'오후','6시')}</g></svg>
+  <figcaption><div><span class="key"><i></i>난방하는 시간</span><span class="key off"><i></i>쉬는 시간</span></div><div><span class="key">${ic('sun',20)}일출 <b>${hm(u.up)}</b></span><span class="key">${ic('moon',20)}일몰 <b>${hm(u.dn)}</b></span></div></figcaption>
+  ${p?`<p class="dg">일출과 일몰은 ${p.n} 기준이에요.</p>`:`<button class="dg" data-a="region">서울 기준이에요. 우리 지역으로 바꾸기${ic('right',16)}</button>`}</figure>`;
+}
+// 난방하는 시간을 글로. 지금 해당하는 칸은 색으로 표시
+const timeList=s=>{const n=nowSlot();return`<h3>난방하는 시간 <small>매일, 모두 ${s.filter(Boolean).length/2}시간</small></h3><ul class="tl">${ranges(s).map(r=>{const c=(n-r[0]+48)%48<((r[1]-r[0]+48)%48||48);return`<li ${c?'class="on"':''}>${rTxt(r)}${c?'<b>지금</b>':''}</li>`}).join('')}</ul>`};
 const repBar=r=>{let g='';for(let x=r.h*60;x<1440;x+=r.h*60+r.m)g+=`<i style="left:${x/14.4}%;width:${Math.min(r.m,1440-x)/14.4}%"></i>`;return`<div class="day"><div class="track">${g}</div>${hours(['시작','6시간','12시간','18시간','24시간'])}</div>`};
 const pickBtn=(a,i,b,t,on)=>`<button class="mode" ${a} ${on===undefined?'':`aria-pressed="${on}"`}>${ic(i,28)}<span><b>${b}</b><small>${t}</small></span>${ic(on===undefined?'right':on?'check':'plus',20)}</button>`;
 function schedPage(dis,why){
   const k=S.mode,s=S.slots,rs=ranges(s),n=nowSlot(),z=sleeping();let now='';
-  if(S.st==='ok'&&k==='sched'){let t='';if(s&&rs.length&&!(rs[0][0]===0&&rs[0][1]===48)){let i=1;while(s[(n+i)%48]===s[n])i++;t=s[n]?`지금 난방 시간이에요. ${ko((n+i)%48)}에 쉬어요.`:`지금은 쉬는 시간이에요. ${ko((n+i)%48)}에 난방해요.`}
-    now=`<div class="sum run"><b>${z?'잠자는 시간에 맞춰 난방해요':'시간 예약을 쓰고 있어요'}</b>${z?`<p>${rTxt([z.b,z.w])}, ${NIGHT[z.lv][1]}</p>`:rs.map(r=>`<p>매일 ${rTxt(r)}</p>`).join('')}<p>${t}</p></div>${s?bar(s):''}${z?`<h3>어젯밤은 어땠어요?</h3><div class="seg2">${z.lv>0?'<button class="pri sec" data-a="night" data-n="-1">더웠어요</button>':''}${z.lv<3?'<button class="pri sec" data-a="night" data-n="1">추웠어요</button>':''}</div>`:''}`}
-  if(S.st==='ok'&&k==='rep')now=`<div class="sum run"><b>반복 예약을 쓰고 있어요</b><p>${S.rep?repTxt(S.rep):''}</p></div>`;
-  return`<div class="page"><h2>${now?'난방 예약':'어떻게 예약할까요?'}</h2>${now?now+`<div class="stack"><button class="pri" data-a="qedit">시간 바꾸기</button><button class="pri sec" data-a="stop" ${dis}>예약 끄고 난방으로</button></div>${why}<h3>다른 방법으로 예약하기</h3>`:''}
+  if(S.st==='ok'&&k==='sched'){const x=s&&nextAt(s),t=!s?'예약 시간을 불러오는 중이에요.':x===null?(s[n]?'하루 종일 난방해요.':'난방하는 시간이 없어요.'):s[n]?`지금 난방 시간이에요. ${ko(x)}에 쉬어요.`:`지금은 쉬는 시간이에요. ${ko(x)}에 난방해요.`;
+    now=`<div class="sum run"><b>${z?'잠자는 시간에 맞춰 난방해요':'시간 예약을 쓰고 있어요'}</b><p>${t}</p>${z?`<p>자는 시간 ${rTxt([z.b,z.w])}. ${NIGHT[z.lv][1]}.</p>`:''}</div>${s?dial24(s,1)+(rs.length?timeList(s):''):''}${z?`<h3>어젯밤은 어땠어요?</h3><div class="seg2">${z.lv>0?'<button class="pri sec" data-a="night" data-n="-1">더웠어요</button>':''}${z.lv<3?'<button class="pri sec" data-a="night" data-n="1">추웠어요</button>':''}</div>`:''}`}
+  if(S.st==='ok'&&k==='rep')now=`<div class="sum run"><b>반복 예약을 쓰고 있어요</b><p>${S.rep?repTxt(S.rep):''}</p><p>시각을 정하지 않고 하루 종일 반복해요.</p></div>`;
+  const off=S.st==='load'?['예약을 확인하고 있어요','잠시만 기다려 주세요.']:S.st!=='ok'?['예약을 확인하지 못했어요','보일러와 연결되면 여기에 보여요.']:k==='off'?['지금은 예약이 꺼져 있어요','보일러도 꺼져 있어요.']:k==='other'||!M[k]?['지금은 예약이 꺼져 있어요','조절기에서 다른 기능을 쓰고 있어요.']:['지금은 예약이 꺼져 있어요',`${M[k].n} 기능을 쓰고 있어요.`];
+  return`<div class="page"><h2>난방 예약</h2>${now?now+`<div class="stack"><button class="pri" data-a="qedit">시간 바꾸기</button><button class="pri sec" data-a="stop" ${dis}>예약 끄고 난방으로</button></div>${why}<h3>다른 방법으로 예약하기</h3>`:`<div class="sum"><b>${off[0]}</b><p>${off[1]}</p></div><h3>어떻게 예약할까요?</h3>`}
   <div class="choice">${pickBtn('data-a="qnew" data-t="sleep"','moon','잠잘 때 맞추기','더워서, 추워서 깨지 않게 정해요')}${!now&&rs.length?pickBtn('data-a="qlast"','clock','지난번 시간 그대로',rs.slice(0,2).map(rTxt).join('<br>')+(rs.length>2?` 외 ${rs.length-2}개`:'')):''}${pickBtn('data-a="qnew" data-t="when"','sun','정한 시간에만 난방','아침, 저녁처럼 필요한 때를 골라요')}${pickBtn('data-a="qnew" data-t="rep"','wait','하루 종일 조금씩 난방','쉬었다가 잠깐 난방하기를 반복해요')}</div></div>`;
 }
 function askPage(dis,why){
@@ -360,7 +388,7 @@ function askPage(dis,why){
   if(q.s==='rep')return top+h2('얼마나 따뜻하게 할까요?','하루 종일 쉬었다가 잠깐 난방하기를 반복해요.')+`<div class="choice">${WARM.map(([b,h,m])=>pickBtn(`data-a="qwarm" data-h="${h}" data-m="${m}"`,'temp',b,repTxt({h,m}))).join('')}${pickBtn('data-a="qto" data-t="repset"','gear','직접 정하기','쉬는 시간과 난방 시간을 골라요')}</div></div>`;
   if(q.s==='repset')return top+h2('얼마나 쉬고, 얼마나 난방할까요?','버튼을 눌러 맞춰 주세요.')+`<h3>쉬는 시간</h3>${step('h',r.h,'시간',1,24,1,'쉬는 시간')}<h3>난방 시간</h3>${step('m',r.m,'분',10,90,5,'난방 시간')}<div class="stack"><button class="pri" data-a="qto" data-t="ok">다음</button></div></div>`;
   const time=q.kind==='time',d=time?qSlots(q):null,go=time?'sgo':'rgo';
-  return top+h2('이렇게 예약할까요?',time?'매일 같은 시간에 난방해요. 요일은 나눌 수 없어요.':'시작하면 보통 쉬는 시간이 먼저예요.')+`<div class="sum">${q.sl?`<b>자는 시간 ${rTxt([q.sl.b,q.sl.w])}</b><p>${NIGHT[q.sl.lv][1]}.</p><p>깨어 있을 때: ${q.parts.length?ranges(toSlots(q.parts)).map(rTxt).join(', '):'난방 안 함'}</p><p>하루에 모두 ${d.filter(Boolean).length/2}시간 난방해요.</p>`:time?ranges(d).map(x=>`<b>${rTxt(x)}</b>`).join('')+`<p>하루에 모두 ${d.filter(Boolean).length/2}시간 난방해요.</p>`:`<b>${repTxt(r)}</b><p>끌 때까지 계속 반복해요.</p>`}</div>${time?bar(d):repBar(r)}
+  return top+h2('이렇게 예약할까요?',time?'매일 같은 시간에 난방해요. 요일은 나눌 수 없어요.':'시작하면 보통 쉬는 시간이 먼저예요.')+`<div class="sum">${q.sl?`<b>자는 시간 ${rTxt([q.sl.b,q.sl.w])}</b><p>${NIGHT[q.sl.lv][1]}.</p><p>깨어 있을 때: ${q.parts.length?ranges(toSlots(q.parts)).map(rTxt).join(', '):'난방 안 함'}</p><p>하루에 모두 ${d.filter(Boolean).length/2}시간 난방해요.</p>`:time?ranges(d).map(x=>`<b>${rTxt(x)}</b>`).join('')+`<p>하루에 모두 ${d.filter(Boolean).length/2}시간 난방해요.</p>`:`<b>${repTxt(r)}</b><p>끌 때까지 계속 반복해요.</p>`}</div>${time?dial24(d):repBar(r)}
   <div class="stack"><button class="pri" data-a="${go}" ${dis}>네, 예약할게요</button><button class="pri sec" data-a="qto" data-t="${q.sl?'sleep':time?'hours':'repset'}">시간 고치기</button></div>${why}</div>`;
 }
 const step=(k,v,u,lo,hi,d,n)=>`<div class="step"><button data-a="rs" data-t="${k}" data-n="${-d}" ${v<=lo?'disabled':''} aria-label="${n} 줄이기">${ic('minus')}</button><strong aria-live="polite">${v}${u}</strong><button data-a="rs" data-t="${k}" data-n="${d}" ${v>=hi?'disabled':''} aria-label="${n} 늘리기">${ic('plus')}</button></div>`;
@@ -395,7 +423,7 @@ function other(){
   o.innerHTML=h;o._h=h;if(keep){[$('lid').value,$('lpw').value]=keep;$('lk').checked=keep[2]}if(q)o.querySelector(q)?.focus({preventScroll:true});
 }
 function render(){
-  const h=S.view==='home',t={q:'sched',set:'set',sig:'set',sched:'sched',region:S.rg&&S.rg.back==='set'?'set':'home',tip:S.td&&S.td.back==='set'?'set':'home'}[S.view]||'home';
+  const h=S.view==='home',t={q:'sched',set:'set',sig:'set',sched:'sched',region:S.rg?({set:'set',sched:'sched',q:'sched'})[S.rg.back]||'home':'home',tip:S.td&&S.td.back==='set'?'set':'home'}[S.view]||'home';
   $('home').hidden=!h;$('other').hidden=h;$('tabs').hidden=S.view==='login';$('app').style.setProperty('--k',store.big?1.2:1);$('app').classList.toggle('xl',!!store.big);
   if(h)home();else other();
   $('tabs').innerHTML=[['home','홈','home'],['sched','예약','clock'],['set','설정','gear']].map(([v,n,i])=>`<button data-a="go" data-v="${v}" ${t===v?'aria-current="page"':''}>${ic(i)}${n}</button>`).join('');
@@ -426,7 +454,7 @@ const A={
  sig(d){sample(d.n==='1')},sigclear(){delete store.sig;save();render()},
  async sigcopy(){try{await navigator.clipboard.writeText(sigText());snack('복사했어요. 대화에 붙여넣어 주세요')}catch(e){snack('복사하지 못했어요')}},
  region(){const[p,n]=place()?store.wx.split('|'):['강원',places('강원')[0].n];S.rg={p,n,back:S.view};go('region')},
- rsave(){const r=S.rg;store.wx=r.p+'|'+r.n;save();wxBad=false;weather(true);go('home')},
+ rsave(){const r=S.rg;store.wx=r.p+'|'+r.n;save();wxBad=false;weather(true);go(r.back==='sched'||r.back==='q'?r.back:'home')},
  tip(){const n=S.set.heat;S.td={...TIP,base:n>=10&&n<=30?n:20,...store.tip,back:S.view==='set'?'set':'home'};S.td.max=Math.max(S.td.max,S.td.base);go('tip')},
  tipsave(){const{back,...t}=S.td;store.tip={...t,on:1};delete store.tipNo;save();go('home');snack('추운 날 홈에서 알려드릴게요')},
  tipoff(){store.tip={...store.tip,on:0};save();if(S.view==='tip')go(S.td.back);else render();snack('추천을 껐어요. 설정에서 다시 켤 수 있어요')},
