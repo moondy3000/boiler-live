@@ -335,13 +335,15 @@ const toSlots=a=>{const d=Array(48).fill(0);for(const{s,e}of a)if(s<e)for(let i=
 // 잠잘 때: 더 데우는 순서의 네 단계. 시간 예약은 켜고 끄기만 되므로 난방하는 시간의 길이로 맞춘다
 const NIGHT=[['더워서 깨요','잠든 뒤에는 쉬고, 일어나기 1시간 전에 데워요',(i,n)=>i<1||i>=n-2],['새벽에만 추워요','처음에는 쉬고, 일어나기 3시간 전부터 데워요',(i,n)=>i<1||i>=n-2||(i>=n-6&&(n-i)%2===0)],
  ['추워서 깨요','밤새 1시간 쉬고 30분 데우기를 반복해요',(i,n)=>i%3===0||i>=n-2],['아주 추워요','밤새 30분 쉬고 30분 데우기를 반복해요',(i,n)=>i%2===0||i>=n-2]];
-function sleepSlots({b,w,lv},day){const d=toSlots(day),n=(w-b+48)%48;for(let i=0;i<n;i++)d[(b+i)%48]=NIGHT[lv][2](i,n)?1:0;return d}
+function sleepSlots({b,w,lv},day){const d=toSlots(day);if(lv==null)return d;const n=(w-b+48)%48;for(let i=0;i<n;i++)d[(b+i)%48]=NIGHT[lv][2](i,n)?1:0;return d}
 const gap=(a,b)=>(b-a+48)%48;
-// 잠잘 때 시간표를 손으로 고친 경우: 고친 난방(cut)은 그대로 두고, 밤사이 30분씩 도는 난방만 단계에 맞춰 채운다
-function cutSlots(z,cut){const d=toSlots(cut),o=[...d],n=gap(z.b,z.w);for(let i=1;i<n-2;i++){const t=(z.b+i)%48;if(NIGHT[z.lv][2](i,n)&&!d[t]&&!d[(t+1)%48]&&!d[(t+47)%48])o[t]=1}return o}
-const zSlots=(z,day,cut)=>cut?cutSlots(z,cut):sleepSlots(z,day);
-const qSlots=q=>q.sl?zSlots(q.sl,q.parts,q.cut):toSlots(q.parts);
-const sleeping=()=>{const z=store.sleep;return S.mode==='sched'&&S.slots&&z&&zSlots(z,z.day,z.cut).join()===S.slots.join()?z:null};
+// 잠잘 때 시간표를 손으로 고치면 모든 난방을 cut 에 담는다. a 는 단계에 따라 자동으로 들어간 밤사이 30분 난방
+// refill: 자동으로 들어간 난방만 지금 단계에 맞게 다시 채운다
+function refill(z,cut){const l=cut.filter(p=>!p.a).map(p=>({...p})),d=toSlots(l),n=z.lv==null?0:gap(z.b,z.w);for(let i=1;i<n-2;i++){const t=(z.b+i)%48;if(NIGHT[z.lv][2](i,n)&&!d[t]&&!d[(t+1)%48]&&!d[(t+47)%48])l.push({s:t,e:t+1,a:1})}return l.sort((p,q)=>p.s-q.s)}
+const zCut=z=>z.v?z.cut:refill(z,z.cut); // 예전에 저장한 예약에는 자동 난방이 따로 적혀 있지 않다
+const zSlots=z=>z.cut?toSlots(zCut(z)):sleepSlots(z,z.day);
+const qSlots=q=>q.sl?q.cut?toSlots(q.cut):sleepSlots(q.sl,q.parts):toSlots(q.parts);
+const sleeping=()=>{const z=store.sleep;return S.mode==='sched'&&S.slots&&z&&zSlots(z).join()===S.slots.join()?z:null};
 // 고른 지역의 오늘 해 뜨고 지는 시각(한국 시각, 분). 인터넷 없이 위치와 날짜로 계산
 function sunTimes(la,lo,ms=Date.now()){
   const R=Math.PI/180,J=Math.floor((ms+32400000)/864e5)-10957-lo/360,M=(357.5291+.98560028*J)%360*R,
@@ -374,16 +376,17 @@ function dial24(s,live,ed){
   const d=new Date(),now=d.getHours()*60+d.getMinutes(),on=s[nowSlot()],
     free=(x,y,w)=>tg.every(q=>Math.abs(q[0]-x)>w+20||Math.abs(q[1]-y)>25), // 이름표와 겹치지 않는 자리에만 글씨를 둔다
     word=(ms,x,c,n)=>{for(const m of ms){const a=(m/4+90)*Math.PI/180,px=X+73*Math.cos(a),py=Y+73*Math.sin(a);if(free(px,py,n?24:13))return(n?`<g class="di ${n}" transform="translate(${(px-23).toFixed(1)} ${(py-13).toFixed(1)}) scale(1.08)">${P[n]}</g>`:'')+`<text class="ap ${c}" x="${(px+(n?12:0)).toFixed(1)}" y="${(py+4.5).toFixed(1)}">${x}</text>`}return''};
-  return`<figure class="dial24"><svg viewBox="${ed?'0 -18 340 340':`${x0} ${y0} ${340-2*x0} ${y1-y0}`}" ${ed?'class="edit"':''} role="${ed?'group':'img'}" aria-label="하루 예약 시계. 난방 ${s.some(Boolean)?ranges(s).map(rTxt).join(', '):'없음'}. 일출 ${hm(u.up)}, 일몰 ${hm(u.dn)}">
+  return`<figure class="dial24${ed&&ed.mini?' mini':''}"><svg viewBox="${ed?ed.mini?'0 -8 340 320':'0 -18 340 340':`${x0} ${y0} ${340-2*x0} ${y1-y0}`}" ${ed?'class="edit"':''} role="${ed?'group':'img'}" aria-label="하루 예약 시계. 난방 ${s.some(Boolean)?ranges(s).map(rTxt).join(', '):'없음'}. 일출 ${hm(u.up)}, 일몰 ${hm(u.dn)}">
   <g class="dyn"><circle class="dr" cx="${X}" cy="${Y}" r="113"/>${heat}${tick}${pie(u.up,u.dn,'dd')}${pie(u.dn,u.up,'dn')}${word([720,840,600],'낮','','sun')}${word([1440,150,210,1290],'밤','w','moon')}${word([545],'오전','')}${word([895],'오후','')}
   ${live?`<path class="dw" d="M${at(now,92)}L${at(now,123)}"/><circle class="dp" cx="${at(now,123)[0]}" cy="${at(now,123)[1]}" r="5"/>`:''}<circle class="dc" cx="${X}" cy="${Y}" r="48"/>
   <g class="dm">${live?`<text x="${X}" y="${Y-3}">${on?'난방 시간':'쉬는 시간'}</text><text x="${X}" y="${Y+18}" class="b">${hm(now)}</text>`:ed&&ed.on?`<text x="${X}" y="${Y-5}">${ed.on.n}</text><text x="${X}" y="${Y+19}" class="b">${ko(ed.on.v)}</text>`:`<text x="${X}" y="${Y-5}">하루 난방</text><text x="${X}" y="${Y+19}" class="b">${s.filter(Boolean).length/2}시간</text>`}</g>
   ${zz?`<path class="zz" d="M${at(zz[0]*30,95)}${arc(zz[0]*30,zz[1]*30,95)}"/>${zz.map(v=>`<path class="zz" d="M${at(v*30,80)}L${at(v*30,98)}"/>`).join('')}`:''}${lbl}</g>${ed?ed.h.map(h=>hdSvg(h,px,ed.on&&ed.on.k===h.k)).join(''):''}</svg>
-  <figcaption><div><span class="key"><i></i>난방하는 시간</span><span class="key off"><i></i>쉬는 시간</span>${zz?'<span class="key zk"><i></i>자는 동안</span>':''}</div><div><span class="key">${ic('sun',20)}일출 <b>${hm(u.up)}</b></span><span class="key">${ic('moon',20)}일몰 <b>${hm(u.dn)}</b></span></div></figcaption>
-  ${p?`<p class="dg">일출과 일몰은 ${p.n} 기준이에요.</p>`:`<button class="dg" data-a="region">서울 기준이에요. 우리 지역으로 바꾸기${ic('right',16)}</button>`}</figure>`;
+  ${ed&&ed.mini?'':`<figcaption><div><span class="key"><i></i>난방하는 시간</span><span class="key off"><i></i>쉬는 시간</span>${zz?'<span class="key zk"><i></i>자는 동안</span>':''}</div><div><span class="key">${ic('sun',20)}일출 <b>${hm(u.up)}</b></span><span class="key">${ic('moon',20)}일몰 <b>${hm(u.dn)}</b></span></div></figcaption>
+  ${p?`<p class="dg">일출과 일몰은 ${p.n} 기준이에요.</p>`:`<button class="dg" data-a="region">서울 기준이에요. 우리 지역으로 바꾸기${ic('right',16)}</button>`}`}</figure>`;
 }
 // 손잡이: 난방의 시작과 끝, 잠잘 때 맞추기는 자는 시간과 일어나는 시간도
 const hdXY=h=>{const a=(h.v*7.5+90)*Math.PI/180,c=Math.cos(a),s=Math.sin(a);let r=84;while(Math.hypot(Math.abs(r*c)+18,Math.abs(r*s)+10)>93)r-=.5;return[170+r*c,152+r*s]}; // 이름표는 안쪽 원을 벗어나지 않게
+let drag=null;
 const PIN=150,xy=(deg,r)=>{const a=(deg+90)*Math.PI/180;return[170+r*Math.cos(a),152+r*Math.sin(a)]};
 // 핀 머리가 서로 겹치면 끝은 제자리에 두고 머리만 양옆으로 기울인다
 function pins(hs){const a=hs.filter(h=>!h.t).map(h=>({h,x:h.v*7.5})).sort((p,q)=>p.x-q.x||(p.h.c==='en'?-1:1));
@@ -395,14 +398,15 @@ function hdSvg(h,px,on){
   const[tx,ty]=xy(h.v*7.5,122),[x,y]=xy(px.get(h.k),PIN),L=Math.hypot(x-tx,y-ty),R=Math.atan2(x-tx,ty-y)*180/Math.PI,m=Math.floor(h.v/2)%12||12;
   return`<g class="hd pin ${h.c}${g}" ${A}><circle class="ht" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="21"/><path class="pn" transform="translate(${tx.toFixed(1)} ${ty.toFixed(1)}) rotate(${R.toFixed(1)})" d="M0 0C-3 ${(-L*.3).toFixed(1)} -14.5 ${(-L*.55).toFixed(1)} -14.5 ${(-L).toFixed(1)}A14.5 14.5 0 0 1 14.5 ${(-L).toFixed(1)}C14.5 ${(-L*.55).toFixed(1)} 3 ${(-L*.3).toFixed(1)} 0 0Z"/><text class="pt${h.v%2&&m>9?' sm':''}" x="${x.toFixed(1)}" y="${(y+4.2).toFixed(1)}">${h.v%2?m+':30':m+'시'}</text></g>`;
 }
-// 난방 덩이들. 밤사이 30분씩 도는 난방은 자리가 좁아 핀을 달지 않는다
+// 난방 덩이들. 맞닿은 것은 하나로 본다
 const list=q=>q.sl?q.cut:q.parts;
 function bands(q){
-  if(q.sl&&!q.cut){const z=q.sl,n=gap(z.b,z.w);return ranges(sleepSlots(z,q.parts)).filter(([s,e])=>!(gap(s,e)===1&&gap(z.b,s)>0&&gap(z.b,s)<n-2)).map(([s,e])=>({s,e}))}
-  const l=list(q),g=ranges(toSlots(l));return g.length===l.length?l:g.map(([s,e])=>{const f=l.find(p=>p.s===s&&p.e%48===e%48)||l.find(p=>p.s===s);return{...(f&&f.id?{id:f.id}:{}),s,e:e||48}});
+  if(q.sl&&!q.cut){const z=q.sl,n=gap(z.b,z.w);return ranges(sleepSlots(z,q.parts)).map(([s,e])=>({s,e,...(gap(s,e)===1&&gap(z.b,s)>0&&gap(z.b,s)<n-2?{a:1}:{})}))}
+  const l=list(q),g=ranges(toSlots(l));return g.length===l.length||(drag&&!/[bw]/.test(drag.k))?l:g.map(([s,e])=>{const x=l.find(p=>p.s===s&&p.e%48===e%48),f=x||l.find(p=>p.s===s);return{...(f&&f.id?{id:f.id}:{}),...(x&&x.a?{a:1}:{}),s,e:e||48}});
 }
 function handles(q){
-  const z=q.sl,o=qSlots(q).every(Boolean)?[]:bands(q).flatMap((x,i)=>[{k:'s'+i,v:x.s%48,n:'켜는 시간',c:'st'},{k:'e'+i,v:x.e%48,n:'끄는 시간',c:'en'}]);
+  const z=q.sl,b=qSlots(q).every(Boolean)?[]:bands(q),mk=few=>b.flatMap((x,i)=>[{k:'s'+i,v:x.s%48,n:'켜는 시간',c:'st'},{k:'e'+i,v:x.e%48,n:'끄는 시간',c:'en'}].filter(h=>!(drag&&drag.k!==h.k&&b.some((y,j)=>j!==i&&(h.c==='st'?y.e:y.s)%48===h.v))).filter(h=>!few||h.c==='st'||gap(x.s,x.e)>1||(drag&&drag.k===h.k)));
+  let o=mk(0);const px=pins(o);if(o.some(h=>Math.abs(px.get(h.k)-h.v*7.5)>17))o=mk(1); // 자리가 좁으면 30분 난방에는 켜는 핀만 단다
   return z?[...o,{k:'b',v:z.b,n:'자는 시간',t:'취침'},{k:'w',v:z.w,n:'일어나는 시간',t:'기상'}]:o;
 }
 const mv=(v,n)=>(v+n+48)%48;
@@ -412,15 +416,19 @@ function nudge(q,k,n){
   if(k==='b'||k==='w'){const L=gap(z.b,z.w)+(k==='w'?n:-n);if(L<4||L>40)return false;const old=z[k],to=mv(old,n);
     if(q.cut){ // 손으로 고친 뒤에는 자고 일어나는 때에 붙은 난방의 끝만 함께 옮긴다
       const N=gap(z.b,z.w),ins=v=>gap(z.b,v)>0&&gap(z.b,v)<N,near=p=>p.s%48===old||p.e%48===old||gap(p.s,old)<gap(p.s,p.e),
-        c=q.cut.map(p=>{if(!near(p))return p;const o={...p};if(p.s%48===old||(k==='w'&&ins(p.s)))o.s=mv(p.s,n);if(p.e%48===old||(k==='b'&&ins(p.e)))o.e=mv(p.e,n)||48;return gap(o.s,o.e)>0&&Math.abs(gap(o.s,o.e)-gap(p.s,p.e))<2?o:p});
+        m=q.cut.map(p=>{if(!near(p)||p.a)return p;const o={...p};if(p.s%48===old||(k==='w'&&ins(p.s)))o.s=mv(p.s,n);if(p.e%48===old||(k==='b'&&ins(p.e)))o.e=mv(p.e,n)||48;return gap(o.s,o.e)>0&&Math.abs(gap(o.s,o.e)-gap(p.s,p.e))<2?o:p}),
+        Z={...z,[k]:to},base=toSlots(m.filter(p=>!p.a)),c=m.filter(p=>!p.a||(gap(Z.b,p.s)>0&&gap(Z.b,p.s)<gap(Z.b,Z.w)&&!base[p.s%48]&&!base[(p.s+1)%48]&&!base[(p.s+47)%48]));
       if(!fine(c))return false;q.cut=c}
     else if(k==='b')for(const p of q.parts)if(p.e%48===old&&gap(p.s,to)>0&&gap(p.s,p.e)+n>0)p.e=to||48; // 잠들기 전 난방도 함께 따라온다
     z[k]=to;if(q.cut)q.sig=sigOf(q);return true}
   const l=list(q),p=l[+k.slice(1)],s=k[0]==='s';if(!p)return false;const L=gap(p.s,p.e)+(s?-n:n),o={...p};if(L<1||L>47)return false;
   if(s)p.s=mv(p.s,n);else p.e=mv(p.e,n)||48;
-  if(!fine(l)){Object.assign(p,o);return false}return true;
+  const d=toSlots(l);if(d.every(Boolean)||l.reduce((a,x)=>a+gap(x.s,x.e),0)!==d.filter(Boolean).length){Object.assign(p,o);return false}delete p.a;return true; // 옆 난방에 닿는 것까지는 된다. 손을 떼면 하나로 합쳐진다
 }
-const useCut=z=>{if(z.cut){S.q.cut=z.cut.map(p=>({...p}));S.q.sig=sigOf(S.q)}};
+// 대답이 바뀌어도 시계에서 직접 고친 난방은 남긴다
+const recut=(q,d)=>{const old=[...(q.cut||[]),...bands({...q,cut:null})];q.cut=ranges(d).map(([s,e])=>({s,e:e||48,...(old.some(p=>p.a&&p.s===s&&p.e%48===e%48)?{a:1}:{})}));q.sig=sigOf(q)};
+const picked=(q,w)=>{if(q.parts.some(x=>x.id===w[0]))return true;const d=qSlots(q);return toSlots([{s:w[3],e:w[4]}]).every((x,i)=>!x||d[i])};
+const useCut=z=>{if(z.cut){const c=zCut(z).map(p=>({...p}));S.q.cut=S.q.sl.lv===z.lv?c:refill(S.q.sl,c);S.q.sig=sigOf(S.q)}};
 const sigOf=q=>JSON.stringify([q.sl,q.parts.map(p=>[p.s,p.e])]);
 // 고치기 전 상태를 남겨 두고, 맞닿은 시간은 하나로 묶어 손잡이와 짝을 맞춘다
 function tidy(q,k){const c=a=>a&&a.map(p=>({...p}));q.o=q.o||{parts:c(q.parts),sl:q.sl&&{...q.sl},cut:c(q.cut),d:qSlots(q).join()+JSON.stringify(q.sl)};if(k==='b'||k==='w')return;
@@ -429,22 +437,22 @@ function tidy(q,k){const c=a=>a&&a.map(p=>({...p}));q.o=q.o||{parts:c(q.parts),s
 function tapSlot(i){
   const q=S.q,d=qSlots(q);tidy(q);const l=list(q),j=l.findIndex(p=>p.s%48===i&&gap(p.s,p.e)===1);
   if(d[i]&&j<0)return;
-  if(j>=0){if(l.length<2)return snack('마지막 남은 난방은 뺄 수 없어요');l.splice(j,1)}
-  else{const n=toSlots([...l,{s:i,e:i+1}]);if(n.every(Boolean))return;if(ranges(n).length>8)return snack('난방은 8번까지 나눌 수 있어요');l.push({s:i,e:i+1});const b=bands(q).map(p=>({...p}));if(q.sl)q.cut=b;else q.parts=b}
+  if(j>=0){if(l.length<2&&q.s==='ok')return snack('마지막 남은 난방은 뺄 수 없어요');l.splice(j,1)}
+  else{const n=toSlots([...l,{s:i,e:i+1}]);if(n.every(Boolean))return;if(ranges(n).length>12)return snack('난방은 12번까지 나눌 수 있어요');l.push({s:i,e:i+1});const b=bands(q).map(p=>({...p}));if(q.sl)q.cut=b;else q.parts=b}
   buzz(25);render();
 }
 let dropped=0,down=null;
 const ringR=(s,x,y)=>{const p=new DOMPoint(x,y).matrixTransform(s.getScreenCTM().inverse());return Math.hypot(p.x-170,p.y-152)},onRing=(s,x,y)=>{const R=ringR(s,x,y);return R>=99&&R<=127};
 // 휴대폰은 손가락 근처의 다른 단추를 대신 눌러 주기도 해서, 테두리를 눌렀는지는 처음 닿은 자리로 가린다
 document.addEventListener('pointerdown',e=>{if(e.isPrimary)down={clientX:e.clientX,clientY:e.clientY}},true);
-document.addEventListener('click',e=>{const s=e.target.closest&&e.target.closest('.dial24 svg.edit');if(!s||drag||!down||Date.now()-dropped<350)return;if(onRing(s,down.clientX,down.clientY))tapSlot(Math.floor(slotAt(s,down))%48)});
+document.addEventListener('click',e=>{const s=e.target.closest&&e.target.closest('.dial24 svg.edit');if(!s||drag||!down||Date.now()-dropped<350)return;if(!onRing(s,down.clientX,down.clientY))return;const i=Math.floor(slotAt(s,down))%48;if(S.view==='sched')A.qnew({t:'free'});tapSlot(i)});
 const buzz=n=>{try{navigator.vibrate?.(n)}catch(x){}};
-let drag=null;
+
 const slotAt=(svg,e)=>{const p=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());return(Math.atan2(p.y-152,p.x-170)*180/Math.PI-90+720)%360/7.5};
 function paint(){ // 잡고 있는 동안에는 손잡이를 새로 그리지 않고 옮기기만 한다
-  const q=S.q,o=$('other'),t=document.createElement('div'),hs=handles(q),d=qSlots(q);t.innerHTML=okSum(q,d)+dial24(d,0,{h:hs,on:hs.find(h=>h.k===drag.k)});
+  const q=S.q,o=$('other'),t=document.createElement('div'),hs=handles(q),d=qSlots(q);t.innerHTML=okSum(q,d)+dial24(d,0,{h:hs,mini:q.s!=='ok',on:hs.find(h=>h.k===drag.k)});
   const same=(a,b)=>{for(const x of b.attributes)a.setAttribute(x.name,x.value);if(a.tagName==='text')a.textContent=b.textContent;else[...a.children].forEach((c,i)=>same(c,b.children[i]))};
-  o.querySelector('.sum').innerHTML=t.querySelector('.sum').innerHTML;o.querySelector('.dyn').innerHTML=t.querySelector('.dyn').innerHTML;
+  if(o.querySelector('.sum'))o.querySelector('.sum').innerHTML=t.querySelector('.sum').innerHTML;o.querySelector('.dyn').innerHTML=t.querySelector('.dyn').innerHTML;
   o.querySelectorAll('.hd').forEach(g=>{const n=t.querySelector(`[data-h="${g.dataset.h}"]`);g.style.display=n?'':'none';if(n)same(g,n)});
 }
 document.addEventListener('pointerdown',e=>{const g=e.target.closest&&e.target.closest('.hd');if(!g||drag||!e.isPrimary||e.button||onRing(g.ownerSVGElement,e.clientX,e.clientY))return;
@@ -453,11 +461,11 @@ document.addEventListener('pointerdown',e=>{const g=e.target.closest&&e.target.c
   tidy(S.q,near.dataset.h);drag={k:near.dataset.h,id:e.pointerId,svg,a,acc:0};paint()});
 document.addEventListener('pointermove',e=>{if(!drag||e.pointerId!==drag.id)return;const a=slotAt(drag.svg,e);drag.acc+=(a-drag.a+72)%48-24;drag.a=a;let hit=false;
   while(Math.abs(drag.acc)>=.6){const n=Math.sign(drag.acc);if(!nudge(S.q,drag.k,n)){drag.acc=n*Math.min(Math.abs(drag.acc),24);break}drag.acc-=n;hit=true}
-  if(hit){buzz(10);paint()}});
+  if(hit){buzz(!/[bw]/.test(drag.k)&&ranges(qSlots(S.q)).length<list(S.q).length?30:10);paint()}});
 $('other').addEventListener('touchstart',e=>{const g=e.target.closest('.hd'),f=e.touches[0];if(g&&e.cancelable&&!onRing(g.ownerSVGElement,f.clientX,f.clientY))e.preventDefault()},{passive:false}); // 손잡이를 잡은 동안 화면이 내려가지 않게
-const drop=e=>{if(!drag||e.pointerId!==drag.id)return;drag=null;dropped=Date.now();$('other')._h='';render()};
+const drop=e=>{if(!drag||e.pointerId!==drag.id)return;const k=drag.k;drag=null;tidy(S.q,k);dropped=Date.now();$('other')._h='';render()};
 document.addEventListener('pointerup',drop);document.addEventListener('pointercancel',drop);
-document.addEventListener('keydown',e=>{const g=e.target.closest&&e.target.closest('.hd'),n={ArrowRight:1,ArrowUp:1,ArrowLeft:-1,ArrowDown:-1}[e.key];if(!g||!n||drag)return;e.preventDefault();tidy(S.q,g.dataset.h);nudge(S.q,g.dataset.h,n);render();$('other').querySelector(`[data-h="${g.dataset.h}"]`)?.focus({preventScroll:true})});
+document.addEventListener('keydown',e=>{const g=e.target.closest&&e.target.closest('.hd'),n={ArrowRight:1,ArrowUp:1,ArrowLeft:-1,ArrowDown:-1}[e.key];if(!g||!n||drag)return;e.preventDefault();tidy(S.q,g.dataset.h);nudge(S.q,g.dataset.h,n);tidy(S.q,g.dataset.h);render();$('other').querySelector(`[data-h="${g.dataset.h}"]`)?.focus({preventScroll:true})});
 // 난방하는 시간을 글로. 지금 해당하는 칸은 색으로 표시
 const timeList=s=>{const n=nowSlot();return`<h3>난방하는 시간 <small>매일, 모두 ${s.filter(Boolean).length/2}시간</small></h3><ul class="tl">${ranges(s).map(r=>{const c=(n-r[0]+48)%48<((r[1]-r[0]+48)%48||48);return`<li ${c?'class="on"':''}>${rTxt(r)}${c?'<b>지금</b>':''}</li>`}).join('')}</ul>`};
 const repBar=r=>{let g='';for(let x=r.h*60;x<1440;x+=r.h*60+r.m)g+=`<i style="left:${x/14.4}%;width:${Math.min(r.m,1440-x)/14.4}%"></i>`;return`<div class="day"><div class="track">${g}</div>${hours(['시작','6시간','12시간','18시간','24시간'])}</div>`};
@@ -468,21 +476,24 @@ function schedPage(dis,why){
     now=`<div class="sum run"><b>${z?'잠자는 시간에 맞춰 난방해요':'시간 예약을 쓰고 있어요'}</b><p>${t}</p>${z?`<p>자는 시간 ${rTxt([z.b,z.w])}. ${z.cut?'시계에서 직접 맞춘 시간이에요.':NIGHT[z.lv][1]+'.'}</p>`:''}</div>${s?dial24(s,1)+(rs.length?timeList(s):''):''}${z?`<h3>어젯밤은 어땠어요?</h3><div class="seg2">${z.lv>0?'<button class="pri sec" data-a="night" data-n="-1">더웠어요</button>':''}${z.lv<3?'<button class="pri sec" data-a="night" data-n="1">추웠어요</button>':''}</div>`:''}`}
   if(S.st==='ok'&&k==='rep')now=`<div class="sum run"><b>반복 예약을 쓰고 있어요</b><p>${S.rep?repTxt(S.rep):''}</p><p>시각을 정하지 않고 하루 종일 반복해요.</p></div>`;
   const off=S.st==='load'?['예약을 확인하고 있어요','잠시만 기다려 주세요.']:S.st!=='ok'?['예약을 확인하지 못했어요','보일러와 연결되면 여기에 보여요.']:k==='off'?['지금은 예약이 꺼져 있어요','보일러도 꺼져 있어요.']:k==='other'||!M[k]?['지금은 예약이 꺼져 있어요','조절기에서 다른 기능을 쓰고 있어요.']:['지금은 예약이 꺼져 있어요',`${M[k].n} 기능을 쓰고 있어요.`];
-  return`<div class="page"><h2>난방 예약</h2>${now?now+`<div class="stack"><button class="pri" data-a="qedit">시간 바꾸기</button><button class="pri sec" data-a="stop" ${dis}>예약 끄고 난방으로</button></div>${why}<h3>다른 방법으로 예약하기</h3>`:`<div class="sum"><b>${off[0]}</b><p>${off[1]}</p></div><h3>어떻게 예약할까요?</h3>`}
-  <div class="choice">${pickBtn('data-a="qnew" data-t="sleep"','moon','잠잘 때 맞추기','더워서, 추워서 깨지 않게 정해요')}${!now&&rs.length?pickBtn('data-a="qlast"','clock','지난번 시간 그대로',rs.slice(0,2).map(rTxt).join('<br>')+(rs.length>2?` 외 ${rs.length-2}개`:'')):''}${pickBtn('data-a="qnew" data-t="when"','sun','정한 시간에만 난방','아침, 저녁처럼 필요한 때를 골라요')}${pickBtn('data-a="qnew" data-t="rep"','wait','하루 종일 조금씩 난방','쉬었다가 잠깐 난방하기를 반복해요')}</div></div>`;
+  return`<div class="page"><h2>난방 예약</h2>${now?now+`<div class="stack"><button class="pri" data-a="qedit">시간 바꾸기</button><button class="pri sec" data-a="stop" ${dis}>예약 끄고 난방으로</button></div>${why}<h3>다른 방법으로 예약하기</h3>`:`<div class="sum"><b>${off[0]}</b><p>${off[1]}</p></div>${S.st==='ok'?`<p class="tipline">시계의 회색을 눌러 바로 만들거나,<br>아래에서 골라 주세요.</p>${dial24(Array(48).fill(0),0,{h:[],mini:1})}`:''}<h3>어떻게 예약할까요?</h3>`}
+  <div class="choice">${pickBtn('data-a="qnew" data-t="sleep"','moon','잠잘 때 맞추기','더워서, 추워서 깨지 않게 정해요')}${!now&&rs.length?pickBtn('data-a="qlast"','clock','지난번 시간 그대로',rs.slice(0,2).map(rTxt).join('<br>')+(rs.length>2?` 외 ${rs.length-2}개`:'')):''}${pickBtn('data-a="qnew" data-t="when"','sun','정한 시간에만 난방','아침, 저녁처럼 필요한 때를 골라요')}${pickBtn('data-a="qnew" data-t="rep"','wait','하루 종일 조금씩 난방','쉬었다가 잠깐 난방하기를 반복해요')}${pickBtn('data-a="qnew" data-t="free"','clock','직접 만들기','시계를 눌러 원하는 시간을 넣어요')}</div></div>`;
 }
-const okSum=(q,d)=>`<div class="sum">${q.sl?`<b>자는 시간 ${rTxt([q.sl.b,q.sl.w])}</b>${q.cut?`<p>난방: ${bands(q).map(p=>[p.s%48,p.e]).sort((a,b)=>a[0]-b[0]).map(rTxt).join(', ')}</p>${q.sl.lv?'<p>밤사이에는 30분씩 짧은 난방도 해요.</p>':''}`:`<p>${NIGHT[q.sl.lv][1]}.</p><p>깨어 있을 때: ${q.parts.length?ranges(toSlots(q.parts)).map(rTxt).join(', '):'난방 안 함'}</p>`}`:ranges(d).map(x=>`<b>${rTxt(x)}</b>`).join('')}<p>하루에 모두 ${d.filter(Boolean).length/2}시간 난방해요.</p></div>`;
+const okSum=(q,d)=>`<div class="sum">${q.sl?`<b>자는 시간 ${rTxt([q.sl.b,q.sl.w])}</b>${q.cut?`<p>${bands(q).length>4?`난방을 하루 ${bands(q).length}번으로 나눠서 해요.`:`난방: ${bands(q).map(p=>[p.s%48,p.e]).sort((a,b)=>a[0]-b[0]).map(rTxt).join(', ')}`}</p>`:`${q.sl.lv==null?'':`<p>${NIGHT[q.sl.lv][1]}.</p>`}<p>깨어 있을 때: ${q.parts.length?ranges(toSlots(q.parts)).map(rTxt).join(', '):'난방 안 함'}</p>`}`:ranges(d).map(x=>`<b>${rTxt(x)}</b>`).join('')}<p>하루에 모두 ${d.filter(Boolean).length/2}시간 난방해요.</p></div>`;
+// 시계: 대답하는 대로 채워지고, 언제든 직접 고칠 수 있다
+const ring=(q,d)=>`<p class="tipline">${/ok|free/.test(q.s)?`회색을 누르면 난방 30분, 다시 누르면 없어져요.<br>핀${q.sl?'과 보라색 이름표':''}을 잡고 돌리면 시간이 바뀌어요.`:'답하면 시계에 채워져요. 직접 고쳐도 돼요.'}</p>${dial24(d,0,{h:handles(q),mini:q.s!=='ok'})}${q.o&&q.o.d!==d.join()+JSON.stringify(q.sl)?'<button class="dg" data-a="qreset">처음 시간으로 되돌리기</button>':''}`.replace('이름표을','이름표를');
 function askPage(dis,why){
-  const q=S.q,r=S.rd,fl=q.sl?['sleep','feel','when','ok']:q.kind==='rep'?['rep','repset','ok']:['when','hours','ok'],n=fl.indexOf(q.s)+1,top=`<div class="page"><button class="back" data-a="qback">${ic('left')}이전</button><div class="prog" aria-hidden="true">${fl.map((_,i)=>i+1).map(i=>`<i class="${i<=n?'on':''}"></i>`).join('')}</div>`,h2=(t,l)=>`<h2 style="margin-top:18px">${t}</h2><p class="lead">${l}</p>`;
+  const q=S.q,r=S.rd,fl=q.s==='free'?[]:q.sl?['sleep','feel','when','ok']:q.kind==='rep'?['rep','repset','ok']:['when','hours','ok'],n=fl.indexOf(q.s)+1,time=q.kind==='time',d=time?qSlots(q):null,any=time&&d.some(Boolean),top=`<div class="page${time&&q.s!=='ok'?' wiz':''}"><div class="qtop"><button class="back" data-a="qback">${ic('left')}이전</button><div class="prog" aria-hidden="true">${fl.map((_,i)=>i+1).map(i=>`<i class="${i<=n?'on':''}"></i>`).join('')}</div></div>${time?ring(q,d):q.s==='repset'?repBar(r):''}`,book=any&&q.s!=='ok'?`<button class="pri${q.s==='free'?'':' sec'}" data-a="sgo" ${dis}>이대로 예약하기</button>`:'',h2=(t,l)=>`<h2 class="qh2">${t}</h2><p class="lead">${l}</p>`;
   const opt=(a,b,v)=>{let x='';for(let i=a;i<=b;i++)x+=`<option value="${i}" ${i===v?'selected':''}>${ko(i)}</option>`;return x};
-  if(q.s==='sleep')return top+h2('몇 시에 자고 일어나세요?','보통 때를 기준으로 골라 주세요.')+`<div class="times pick" style="margin-top:22px"><label>자는 시간<select data-q="z" data-k="b">${opt(0,47,q.sl.b)}</select></label><label>일어나는 시간<select data-q="z" data-k="w">${opt(0,47,q.sl.w)}</select></label></div>${S.err?`<p class="err" role="alert">${S.err}</p>`:''}<div class="stack"><button class="pri" data-a="qto" data-t="feel">다음</button></div></div>`;
-  if(q.s==='feel')return top+h2('자다가 왜 깨세요?','고른 대로 밤사이 난방하는 시간을 정해 드려요.')+`<div class="choice">${NIGHT.slice(0,3).map((x,i)=>pickBtn(`data-a="qfeel" data-n="${i}"`,['drop','part','temp'][i],x[0],x[1])).join('')}</div></div>`;
-  if(q.s==='when')return top+(q.sl?h2('깨어 있을 때도 난방할까요?','고르지 않은 시간에는 난방을 쉬어요.'):h2('언제 따뜻하면 좋을까요?','여러 개를 골라도 돼요. 시간은 다음에 바꿀 수 있어요.'))+`<div class="choice">${WHEN.filter(x=>!q.sl||x[0]!=='zz').map(([id,b,i,a,e])=>{const p=q.parts.find(x=>x.id===id);return pickBtn(`data-a="qpick" data-t="${id}"`,i,b,rTxt(p?[p.s,p.e]:[a,e]),!!p)}).join('')}</div><div class="stack"><button class="pri" data-a="qto" data-t="${q.sl?'ok':'hours'}" ${q.parts.length||q.sl?'':'disabled'}>${q.sl&&!q.parts.length?'밤에만 난방하기':'다음'}</button></div></div>`;
-  if(q.s==='hours')return top+h2('몇 시에 켜고 끌까요?','30분 단위로 바꿀 수 있어요. 이대로 좋으면 다음을 누르세요.')+q.parts.map((p,i)=>{const w=WHEN.find(x=>x[0]===p.id),nm=w?w[1]:q.parts.length>1?i+1+'번째 시간':'난방할 시간';return`<div class="qh"><h3>${nm}</h3>${q.parts.length>1?`<button data-a="qdel" data-n="${i}" aria-label="${nm} 빼기">빼기</button>`:''}</div><div class="times pick"><label>켜는 시간<select data-q="${i}" data-k="s">${opt(0,47,p.s)}</select></label><label>끄는 시간<select data-q="${i}" data-k="e">${opt(1,48,p.e)}</select></label></div>`}).join('')+`${S.err?`<p class="err" role="alert">${S.err}</p>`:''}<div class="stack"><button class="pri" data-a="qto" data-t="ok">다음</button><button class="pri sec" data-a="qadd">${ic('plus',22)}시간 하나 더 넣기</button></div></div>`;
+  if(q.s==='free')return top+h2('직접 만들기',any?'다 만들었으면 아래 단추를 눌러 주세요.':'위 시계에서 난방할 시간을 눌러 주세요.')+`<div class="stack">${book||'<button class="pri" disabled>이대로 예약하기</button>'}</div>${any?why+okSum(q,d):''}</div>`;
+  if(q.s==='sleep')return top+h2('몇 시에 자고 일어나세요?','보통 때를 기준으로 골라 주세요.')+`<div class="times pick" style="margin-top:22px"><label>자는 시간<select data-q="z" data-k="b">${opt(0,47,q.sl.b)}</select></label><label>일어나는 시간<select data-q="z" data-k="w">${opt(0,47,q.sl.w)}</select></label></div>${S.err?`<p class="err" role="alert">${S.err}</p>`:''}<div class="stack"><button class="pri" data-a="qto" data-t="feel">다음</button>${book}</div>${book&&why}</div>`;
+  if(q.s==='feel')return top+h2('자다가 왜 깨세요?','고르면 밤사이 난방이 시계에 채워져요.')+`<div class="choice">${NIGHT.slice(0,3).map((x,i)=>pickBtn(`data-a="qfeel" data-n="${i}"`,['drop','part','temp'][i],x[0],x[1])).join('')}</div>${book&&`<div class="stack">${book}</div>${why}`}</div>`;
+  if(q.s==='when')return top+(q.sl?h2('깨어 있을 때도 난방할까요?','고르지 않은 시간에는 난방을 쉬어요.'):h2('언제 따뜻하면 좋을까요?','여러 개를 골라도 돼요. 시간은 다음에 바꿀 수 있어요.'))+`<div class="choice">${WHEN.filter(x=>!q.sl||x[0]!=='zz').map(([id,b,i,a,e])=>{const p=q.parts.find(x=>x.id===id);return pickBtn(`data-a="qpick" data-t="${id}"`,i,b,rTxt(p?[p.s,p.e]:[a,e]),picked(q,WHEN.find(x=>x[0]===id)))}).join('')}</div><div class="stack"><button class="pri" data-a="qto" data-t="${q.sl?'ok':'hours'}" ${q.parts.length||q.sl?'':'disabled'}>${q.sl&&!q.parts.length&&!q.cut?'밤에만 난방하기':'다음'}</button>${book}</div>${book&&why}</div>`;
+  if(q.s==='hours')return top+h2('몇 시에 켜고 끌까요?','이대로 좋으면 다음을 누르세요.')+q.parts.map((p,i)=>{const w=WHEN.find(x=>x[0]===p.id),nm=w?w[1]:q.parts.length>1?i+1+'번째 시간':'난방할 시간';return`<div class="qh"><h3>${nm}</h3>${q.parts.length>1?`<button data-a="qdel" data-n="${i}" aria-label="${nm} 빼기">빼기</button>`:''}</div><div class="times pick"><label>켜는 시간<select data-q="${i}" data-k="s">${opt(0,47,p.s)}</select></label><label>끄는 시간<select data-q="${i}" data-k="e">${opt(1,48,p.e)}</select></label></div>`}).join('')+`${S.err?`<p class="err" role="alert">${S.err}</p>`:''}<div class="stack"><button class="pri" data-a="qto" data-t="ok" ${any?'':'disabled'}>다음</button><button class="pri sec" data-a="qadd">${ic('plus',22)}시간 하나 더 넣기</button>${book}</div>${book&&why}</div>`;
   if(q.s==='rep')return top+h2('얼마나 따뜻하게 할까요?','하루 종일 쉬었다가 잠깐 난방하기를 반복해요.')+`<div class="choice">${WARM.map(([b,h,m])=>pickBtn(`data-a="qwarm" data-h="${h}" data-m="${m}"`,'temp',b,repTxt({h,m}))).join('')}${pickBtn('data-a="qto" data-t="repset"','gear','직접 정하기','쉬는 시간과 난방 시간을 골라요')}</div></div>`;
   if(q.s==='repset')return top+h2('얼마나 쉬고, 얼마나 난방할까요?','버튼을 눌러 맞춰 주세요.')+`<h3>쉬는 시간</h3>${step('h',r.h,'시간',1,24,1,'쉬는 시간')}<h3>난방 시간</h3>${step('m',r.m,'분',10,90,5,'난방 시간')}<div class="stack"><button class="pri" data-a="qto" data-t="ok">다음</button></div></div>`;
-  const time=q.kind==='time',d=time?qSlots(q):null,go=time?'sgo':'rgo';
-  return top+h2('이렇게 예약할까요?',time?'매일 같은 시간에 난방해요. 요일은 나눌 수 없어요.':'시작하면 보통 쉬는 시간이 먼저예요.')+(time?okSum(q,d):`<div class="sum"><b>${repTxt(r)}</b><p>끌 때까지 계속 반복해요.</p></div>`)+`${time?`${handles(q).length?'<p class="tipline">'+(q.sl?'핀은 난방, 보라색은 잠자는 시간이에요.<br>잡고 돌려서 바꾸세요.<br>회색을 누르면 난방 30분이 생겨요.':'핀을 잡고 돌리면 난방 시간이 바뀌어요.<br>회색을 누르면 난방 30분이 생겨요.')+'</p>':''}${dial24(d,0,{h:handles(q)})}${q.o&&q.o.d!==d.join()+JSON.stringify(q.sl)?'<button class="dg" data-a="qreset">처음 시간으로 되돌리기</button>':''}`:repBar(r)}
+  const go=time?'sgo':'rgo';
+  return top+h2('이렇게 예약할까요?',time?'매일 같은 시간에 난방해요. 요일은 나눌 수 없어요.':'시작하면 보통 쉬는 시간이 먼저예요.')+(time?okSum(q,d):`<div class="sum"><b>${repTxt(r)}</b><p>끌 때까지 계속 반복해요.</p></div>`)+`${time?'':repBar(r)}
   <div class="stack"><button class="pri" data-a="${go}" ${dis}>네, 예약할게요</button><button class="pri sec" data-a="qto" data-t="${q.sl?'sleep':time?'hours':'repset'}">시간 고치기</button></div>${why}</div>`;
 }
 const step=(k,v,u,lo,hi,d,n)=>`<div class="step"><button data-a="rs" data-t="${k}" data-n="${-d}" ${v<=lo?'disabled':''} aria-label="${n} 줄이기">${ic('minus')}</button><strong aria-live="polite">${v}${u}</strong><button data-a="rs" data-t="${k}" data-n="${d}" ${v>=hi?'disabled':''} aria-label="${n} 늘리기">${ic('plus')}</button></div>`;
@@ -532,12 +543,15 @@ const A={
  same(){store.ok=store.node;save();render();snack('이제 조작할 수 있어요')},
  diff(){snack('조작은 잠가 두었어요. 설정에서 ‘연결 정보 복사하기’를 눌러 알려주세요')},
  lock(){delete store.ok;save();go('home')},
- qnew(d){S.q={s:d.t,kind:d.t==='rep'?'rep':'time',parts:[],h:[]};if(d.t==='sleep')S.q.sl={b:46,w:14,lv:0};go('q')},
- qfeel(d){S.q.sl.lv=+d.n;A.qto({t:'when'})},
+ qnew(d){S.q={s:d.t,kind:d.t==='rep'?'rep':'time',parts:[],h:[]};if(d.t==='sleep')S.q.sl={b:46,w:14,lv:null};go('q')},
+ qfeel(d){const q=S.q,z=q.sl,had=z.lv!=null,lv=+d.n;delete q.o;if(q.cut){if(had){z.lv=lv;q.cut=refill(z,q.cut);q.sig=sigOf(q)}else{const o=toSlots(q.cut);z.lv=lv;recut(q,sleepSlots(z,q.parts).map((x,i)=>x||o[i]?1:0))}}else z.lv=lv;A.qto({t:'when'})},
  night(d){const z=sleeping();if(!z)return;S.q={s:'ok',kind:'time',parts:z.day.map(x=>({...x})),h:[],sl:{b:z.b,w:z.w,lv:Math.max(0,Math.min(3,z.lv+ +d.n))}};useCut(z);go('q')},
  qlast(){S.q={s:'ok',kind:'time',parts:ranges(S.slots).map(([s,e])=>({s,e})),h:[]};go('q')},
  qedit(){const t=S.mode==='sched',z=sleeping();if(z){S.q={s:'sleep',kind:'time',parts:z.day.map(x=>({...x})),h:[],sl:{b:z.b,w:z.w,lv:z.lv}};useCut(z);return go('q')}if(!t&&S.rep)S.rd={...S.rep};S.q={s:t?'hours':'repset',kind:t?'time':'rep',parts:t?ranges(S.slots).map(([s,e])=>({s,e})):[],h:[]};if(t&&!S.q.parts.length)S.q.parts=[{s:12,e:18}];go('q')},
- qpick(d){const q=S.q,i=q.parts.findIndex(x=>x.id===d.t),w=WHEN.find(x=>x[0]===d.t);if(i<0)q.parts.push({id:d.t,s:w[3],e:w[4]});else q.parts.splice(i,1);q.parts.sort((a,b)=>WHEN.findIndex(x=>x[0]===a.id)-WHEN.findIndex(x=>x[0]===b.id));render()},
+ qpick(d){const q=S.q,i=q.parts.findIndex(x=>x.id===d.t),w=WHEN.find(x=>x[0]===d.t),now=qSlots(q),was=picked(q,w),R=i<0?[w[3],w[4]]:[q.parts[i].s,q.parts[i].e],on=toSlots([{s:R[0],e:R[1]}]);delete q.o;
+  if(i>=0)q.parts.splice(i,1);else if(!was)q.parts.push({id:d.t,s:w[3],e:w[4]});else if(!q.sl)q.parts=ranges(now.map((x,k)=>on[k]?0:x)).map(([s,e])=>({s,e}));
+  if(q.cut){const keep=sleepSlots(q.sl,q.parts);recut(q,now.map((x,k)=>was?(on[k]&&!keep[k]?0:x):x||on[k]?1:0))}
+  q.parts.sort((a,b)=>WHEN.findIndex(x=>x[0]===a.id)-WHEN.findIndex(x=>x[0]===b.id));render()},
  qwarm(d){S.rd={h:+d.h,m:+d.m};A.qto({t:'ok'})},
  qto(d){const q=S.q;if(d.t==='feel'&&q.sl.b===q.sl.w){S.err='자는 시간과 일어나는 시간이 같아요. 하나를 바꿔 주세요.';return render()}if(d.t==='ok'&&q.kind==='time'&&q.parts.some(p=>p.s===p.e)){S.err='켜는 시간과 끄는 시간이 같아요. 하나를 바꿔 주세요.';return render()}q.h.push(q.s);q.s=d.t;delete q.o;if(q.cut&&q.sig!==sigOf(q))delete q.cut;go('q')},
  qreset(){const q=S.q;q.parts=q.o.parts;if(q.o.sl)q.sl=q.o.sl;if(q.o.cut){q.cut=q.o.cut;q.sig=sigOf(q)}else delete q.cut;delete q.o;render()},
@@ -545,7 +559,7 @@ const A={
  qadd(){S.q.parts.push({s:36,e:46});S.err='';render()},qdel(d){S.q.parts.splice(+d.n,1);S.err='';render()},
  rs(d){const r=S.rd;r[d.t]+=+d.n;r.h=Math.max(1,Math.min(24,r.h));r.m=Math.max(10,Math.min(90,r.m));render()},
  rgo(){if(!can()||jobs)return;const o=S.mode;S.rep={...S.rd};go('home');change('rep','반복 예약을 시작했어요',o==='rep')},
- sgo(){const q=S.q,d=qSlots(q);if(!can()||jobs||!d.some(Boolean))return;const o=S.mode;S.slots=d;if(q.sl)store.sleep={...q.sl,day:q.parts,...(q.cut?{cut:q.cut}:{})};else delete store.sleep;save();go('home');change('sched','시간 예약을 시작했어요',o==='sched')},
+ sgo(){const q=S.q,d=qSlots(q);if(!can()||jobs||!d.some(Boolean))return;const o=S.mode;S.slots=d;if(q.sl&&q.sl.lv!=null)store.sleep={...q.sl,day:q.parts,...(q.cut?{cut:q.cut,v:2}:{})};else delete store.sleep;save();go('home');change('sched','시간 예약을 시작했어요',o==='sched')},
  sig(d){sample(d.n==='1')},sigclear(){delete store.sig;save();render()},
  async sigcopy(){try{await navigator.clipboard.writeText(sigText());snack('복사했어요. 대화에 붙여넣어 주세요')}catch(e){snack('복사하지 못했어요')}},
  region(){const[p,n]=place()?store.wx.split('|'):['강원',places('강원')[0].n];S.rg={p,n,back:S.view};go('region')},
@@ -571,7 +585,7 @@ document.addEventListener('submit',async e=>{e.preventDefault();if(S.busy)return
   S.busy=true;S.err='';render();
   try{const h=await sha(pw);await login(id,h);if(store.id!==id)store=mine();store.id=id;S.hash=h;if(keep)store.hash=h;else delete store.hash;save();S.busy=false;S.st='load';S.devs=[];go('home');refresh(true);weather()}
   catch(x){S.busy=false;S.err=x.kind==='auth'?'아이디나 비밀번호가 맞지 않아요. 귀뚜라미보일러 IoT 매니저에서 쓰는 것과 같은지 확인해 주세요.':x.kind==='net'?'휴대폰이 인터넷에 연결되지 않았어요.':'귀뚜라미 서버가 응답하지 않아요. 잠시 뒤 다시 해주세요.';render()}});
-document.addEventListener('change',e=>{const qi=e.target.dataset.q;if(qi){(qi==='z'?S.q.sl:S.q.parts[+qi])[e.target.dataset.k]=+e.target.value;S.err='';return render()}
+document.addEventListener('change',e=>{const qi=e.target.dataset.q;if(qi){const q=S.q,k=e.target.dataset.k,v=+e.target.value;delete q.o;if(qi==='z'&&q.cut){const n=(v-q.sl[k]+72)%48-24;for(let i=0;i<Math.abs(n);i++)if(!nudge(q,k,Math.sign(n)))break;if(q.sl[k]!==v){delete q.cut;q.sl[k]=v}}else(qi==='z'?q.sl:q.parts[+qi])[k]=v;S.err='';return render()}
  const r=S.rg,k=e.target.dataset.tip,t=S.td;if(k){t[k]=+e.target.value;if(k==='base')t.max=Math.max(t.max,t.base);if(k==='max')t.base=Math.min(t.max,t.base);if(k==='c1')t.c2=Math.min(t.c2,t.c1-1);if(k==='c2')t.c1=Math.max(t.c1,t.c2+1);if(k==='d1')t.d2=Math.max(t.d2,t.d1);if(k==='d2')t.d1=Math.min(t.d1,t.d2);return render()}
  if(e.target.id==='rp'){r.p=e.target.value;r.n=places(r.p)[0].n;render()}else if(e.target.id==='rn'){r.n=e.target.value;render()}});
 $('minus').innerHTML=ic('minus',32);$('plus').innerHTML=ic('plus',32);
